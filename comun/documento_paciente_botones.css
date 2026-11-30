@@ -1,0 +1,88 @@
+/* Botones [CI] [SEGURO] de los documentos del paciente (comun/inc_documento_paciente.php) */
+.pd-docs { display: inline-flex; gap: .4rem; align-items: center; vertical-align: middle; flex-wrap: wrap; }
+.pd-btn {
+    position: relative;
+    display: inline-flex; align-items: center; gap: .35rem;
+    padding: .28rem .85rem;
+    border-radius: 999px; border: 1px solid transparent;
+    font-size: .74rem; font-weight: 700; letter-spacing: .05em; line-height: 1.2;
+    cursor: pointer; white-space: nowrap;
+    transition: transform .12s ease, box-shadow .15s ease, background-color .15s ease;
+}
+.pd-btn i { font-size: .85em; }
+.pd-btn:focus { outline: none; box-shadow: 0 0 0 .18rem rgba(78, 115, 223, .35); }
+.pd-btn.pd-si { background: #1cc88a; border-color: #17a673; color: #fff; }
+.pd-btn.pd-si:hover { background: #17a673; transform: translateY(-1px); box-shadow: 0 3px 8px rgba(23, 166, 115, .35); }
+.pd-btn.pd-no { background: #eaecf4; border-color: #d1d3e2; color: #6e707e; }
+.pd-btn.pd-no:hover:not([disabled]) { background: #dde0ea; color: #4e5160; transform: translateY(-1px); }
+.pd-btn[disabled] { cursor: not-allowed; opacity: .75; }
+
+/* Versión más reciente que la enviada con la referencia: punto fijo + brillo suave hasta que se abre */
+.pd-btn.pd-nuevo::after {
+    content: ""; position: absolute; top: -3px; right: -3px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #f6c23e; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.08);
+}
+.pd-btn.pd-nuevo { animation: pd-brillo 2.4s ease-in-out infinite; }
+@keyframes pd-brillo {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(246, 194, 62, 0); }
+    50%      { box-shadow: 0 0 0 5px rgba(246, 194, 62, .45); }
+}
+@media (prefers-reduced-motion: reduce) { .pd-btn.pd-nuevo { animation: none; } }
+
+/* Aviso en la confirmación del formulario de referencia */
+.pd-aviso:empty { display: none; }
+.pd-aviso { margin-top: .9rem; font-size: .88rem; }
+.pd-aviso .pd-aviso-caja { border-radius: .5rem; padding: .6rem .75rem; display: flex; gap: .6rem; align-items: flex-start; }
+.pd-aviso .pd-aviso-ok { background: #e8f8f1; color: #11734f; }
+.pd-aviso .pd-aviso-falta { background: #fff6e0; color: #7a5a00; }
+.pd-aviso .pd-aviso-caja i { margin-top: .15rem; }
+.pd-aviso .pd-aviso-acciones { margin-top: .5rem; }
+.pd-aviso .pd-aviso-cuerpo { flex: 1; min-width: 0; }
+.pd-aviso .pd-aviso-titulo { font-weight: 800; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; margin-bottom: .3rem; opacity: .85; }
+.pd-aviso .pd-aviso-fila { display: flex; gap: .45rem; align-items: baseline; margin: .15rem 0; }
+.pd-aviso .pd-aviso-fila > i { margin-top: 0; flex: none; }
+.pd-aviso .pd-aviso-fila.ok > i, .pd-aviso .pd-aviso-fila.vencido > i { color: #17a673; }
+.pd-aviso .pd-aviso-fila.falta > i { color: #c0392b; }
+.pd-aviso .pd-aviso-venc { color: #8a5a00; font-weight: 700; }
+.pd-aviso .pd-aviso-venc i { color: #d99a00; margin: 0 .1rem 0 0; }
+.pd-aviso .pd-aviso-nota { margin-top: .3rem; font-size: .8rem; opacity: .85; }
+
+/* Encabezado de tarjeta con los botones a la derecha */
+.pd-encabezado { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+
+/* Avisos de documentos pendientes (atención NCF y pantalla posterior a guardar) */
+.pd-capa { position: fixed; inset: 0; background: rgba(19, 26, 44, .5); z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.pd-dialogo { background: #fff; border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); width: 100%; max-width: 540px; overflow: hidden; font-size: .92rem; color: #3a3b45; }
+.pd-dialogo-cab { background: #fff6e0; color: #7a5a00; font-weight: 700; padding: 14px 18px; }
+.pd-dialogo-cuerpo { padding: 16px 18px; }
+.pd-dialogo-cuerpo p { margin-bottom: .6rem; }
+.pd-dialogo-pie { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid #e3e6f0; flex-wrap: wrap; }
+.pd-dato-huella { background: #f4f6fb; border-radius: 8px; padding: 6px 10px; }
+.pd-distinto { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #f4f6fb; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+.pd-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); opacity: 0; z-index: 2100;
+            background: #1f2a44; color: #fff; padding: 10px 18px; border-radius: 10px; font-weight: 600; transition: opacity .25s ease, transform .25s ease; max-width: 92vw; }
+.pd-toast.ver { opacity: 1; transform: translateX(-50%) translateY(0); }
+.pd-toast.pd-toast-ok { background: #17a673; }
+
+/* Documento vencido: aviso junto a los botones (no limita la atención) */
+.pd-vencido {
+    display: inline-flex; align-items: center; gap: .4rem;
+    background: #fff4d6; color: #7a5300; border: 1px solid #f3d27a;
+    border-radius: .9rem; padding: .2rem .35rem .2rem .7rem;
+    font-size: .74rem; font-weight: 600; line-height: 1.3;
+    /* Nunca se corta: en una línea si cabe; si no (tarjeta de búsqueda, pantalla angosta), pasa a varias líneas */
+    white-space: normal; flex-wrap: wrap; max-width: 100%; text-align: left; overflow-wrap: anywhere;
+}
+.pd-vencido i { color: #d99a00; flex: none; }
+.pd-vencido > span { flex: 1 1 9rem; min-width: 0; }   /* el texto acompaña al ícono y se parte dentro de su espacio */
+.pd-vencido-accion {
+    border: 0; border-radius: 999px; background: #f6c23e; color: #3d2b00;
+    font-size: .72rem; font-weight: 800; padding: .2rem .65rem; cursor: pointer;
+}
+.pd-vencido-accion:hover { background: #e5ae1f; }
+.pd-vencido-accion:focus { outline: none; box-shadow: 0 0 0 .18rem rgba(246, 194, 62, .45); }
+/* Tarjeta de búsqueda (columna angosta): el aviso ocupa todo el ancho de la columna y se lee completo */
+.enlaces-persona .pd-docs { justify-content: flex-end; max-width: 100%; }
+.enlaces-persona .pd-vencido { border-radius: .6rem; padding: .35rem .5rem .35rem .6rem; }
+.pd-vencido-accion { flex: none; }

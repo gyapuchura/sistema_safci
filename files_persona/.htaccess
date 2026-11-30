@@ -1,0 +1,9 @@
+# Documentos del paciente (CI y seguro): sin acceso directo desde el navegador.
+# Se ven únicamente a través de comun/documento_paciente_api.php, que exige sesión iniciada y un enlace firmado.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

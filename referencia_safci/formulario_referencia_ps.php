@@ -1,12 +1,42 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
-<?php include("inc_referencia.php"); ?>
+<?php include_once("inc_referencia.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 
 $idusuario_ss  = (int)$_SESSION['idusuario_ss'];
 $idnombre_ss   = $_SESSION['idnombre_ss'];
 $perfil_ss     = $_SESSION['perfil_ss'];
+
+// =========================================================================
+// MODO EDICIÓN: editar_referencia.php?id=N usa ESTE MISMO formulario, lleno con lo guardado.
+// Así un campo nuevo se agrega una sola vez y aparece al crear y al editar.
+// =========================================================================
+$ref_edicion = defined('REF_MODO_EDICION');
+$E = null;   // valores guardados de la referencia (solo en edición)
+if ($ref_edicion) {
+    include_once("inc_edicion.php");
+    $idreferencia_ed = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+    $regla = ed_regla_referencia($link, $idreferencia_ed, $idusuario_ss, $perfil_ss);
+    if (!$regla['ok']) {
+        ref_aviso("No se puede editar esta referencia.\n" . $regla['motivo'], 'Aviso del Sistema');
+    }
+    $E = ref_valores_guardados($link, $idreferencia_ed);
+    $idatencion_psafci_ss   = (int)$E['idatencion_psafci'];
+    $idnombre_integrante_ss = (int)$E['idnombre'];
+    $pac = ref_paciente($link, $idnombre_integrante_ss);
+    if (!$pac) {
+        ref_aviso("No se encontró el paciente de esta referencia.", 'Aviso del Sistema');
+    }
+    $row_n = array_values($pac);
+    // Edad a la fecha de la referencia: la misma con la que se validaron sus diagnósticos CIE-10
+    $edad = ref_edad($row_n[5], 0);
+    try {
+        $edad = (new DateTime($row_n[5]))->diff(new DateTime($E['fecha_registro']))->y;
+    } catch (Exception $e) { }
+    $ed_token = ed_token_crear('REF', $idreferencia_ed);
+} else {
 
 // Paciente y atención que llegan al abrir el formulario
 $idatencion_psafci_ss   = isset($_SESSION['idatencion_psafci_ss']) ? (int)$_SESSION['idatencion_psafci_ss'] : 0;
@@ -38,6 +68,16 @@ if ($eess_origen <= 0 || !cr_fila($link, "SELECT idestablecimiento_salud FROM es
 
 // Token del formulario: fija paciente, atención y usuario hasta que se registre la referencia
 $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $idusuario_ss, $edad);
+}   // fin modo creación
+
+/** Valor guardado (edición) o el valor por defecto (creación). */
+$ev = function ($campo, $defecto = '') use ($E) {
+    return ($E !== null && isset($E[$campo]) && $E[$campo] !== null) ? (string)$E[$campo] : $defecto;
+};
+/** ' selected' / ' checked' si el valor guardado coincide. */
+$sel = function ($campo, $valor, $atributo = 'selected') use ($ev) {
+    return ($ev($campo) !== '' && (string)$ev($campo) === (string)$valor) ? ' ' . $atributo : '';
+};
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -57,108 +97,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
     <link rel="stylesheet" href="../css/jquery-ui.min.css">
     <link rel="stylesheet" href="../css/boton_mic.css">
 
-    <style>
-        /* Zona para arrastrar o seleccionar archivos adjuntos */
-        .dropzone-safci {
-            border: 2px dashed #4e73df;
-            border-radius: 10px;
-            background-color: #f8f9fc;
-            padding: 20px 10px;
-            text-align: center;
-            transition: all 0.3s ease-in-out;
-            cursor: pointer;
-            position: relative;
-        }
-        .dropzone-safci:hover, .dropzone-safci.dragover {
-            background-color: #eaecf4;
-            border-color: #2e59d9;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-        }
-        .dropzone-icon {
-            font-size: 3rem;
-            color: #dddfeb;
-            margin-bottom: 15px;
-            transition: color 0.3s ease;
-        }
-        .dropzone-safci:hover .dropzone-icon { color: #4e73df; }
-        
-        /* Miniaturas de los archivos adjuntos */
-        .preview-grid {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 15px;
-            margin-top: 20px;
-        }
-        .thumb-item {
-            position: relative;
-            width: 120px;
-            height: 120px;
-            border-radius: 8px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.15);
-            overflow: hidden;
-            border: 1px solid #d1d3e2;
-            background: #fff;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-        }
-        .thumb-item img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-        .thumb-pdf-icon {
-            font-size: 2.5rem;
-            color: #e74a3b;
-        }
-        .thumb-name {
-            font-size: 0.7rem;
-            text-align: center;
-            padding: 5px;
-            width: 100%;
-            background: rgba(255,255,255,0.9);
-            position: absolute;
-            bottom: 0;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        /* Botón para quitar un archivo adjunto */
-        .btn-remove-thumb {
-            position: absolute;
-            top: 5px;
-            right: 5px;
-            background: #e74a3b;
-            color: white;
-            border: none;
-            border-radius: 50%;
-            width: 25px;
-            height: 25px;
-            font-size: 12px;
-            font-weight: bold;
-            cursor: pointer;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: transform 0.2s;
-            z-index: 10;
-        }
-        .btn-remove-thumb:hover {
-            transform: scale(1.1);
-            background: #be2617;
-        }
-        
-        /* Vista previa del PDF de adjuntos */
-        #visor_pdf_final {
-            width: 100%;
-            height: 550px;
-            border: 1px solid #d1d3e2;
-            border-radius: 8px;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.05);
-        }
-    </style>
+    <?php include_once(__DIR__ . "/../comun/inc_visor_adjunto.php"); echo va_recursos(); /* zona de adjuntos y visor: comun/visor_adjunto.css/js */ ?>
 
 </head>
 
@@ -181,18 +120,33 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                             <a href="javascript:history.back()"><h6 class="text-info"><- VOLVER</h6></a>
                             <hr>  
                         <div class="text-center">
+                        <?php if ($ref_edicion) { ?>
+                        <h4 class="m-0 font-weight-bold text-warning"><i class="fas fa-pencil-alt"></i> EDITAR REFERENCIA D7</h4>
+                        <h5 class="m-0 font-weight-bold text-primary"><?php echo cr_h($E['codigo']); ?></h5>
+                        <?php } else { ?>
                         <h4 class="m-0 font-weight-bold text-primary">FORMULARIO DE REFERENCIA D7</h4>
+                        <?php } ?>
                         </div>
                     </div>
                     <div class="card-body">
 
+                     <?php if ($ref_edicion) { ?>
+                     <div class="alert alert-warning">
+                        <strong>Está editando una referencia ya enviada.</strong> Puede corregir cualquier dato mientras el establecimiento receptor no la haya procesado.
+                        No se pueden cambiar: paciente, código, establecimiento de origen, fecha (<?php echo cr_h(date('d/m/Y', strtotime($E['fecha_registro'])) . ' ' . $E['hora_registro']); ?>) ni el médico que la elaboró.
+                        Cada cambio queda registrado en el historial con el motivo que escriba al final.
+                     </div>
+                     <form name="GUARDA_REFERENCIA" id="form_referencia" action="guarda_edicion_referencia.php" method="post" class="needs-validation" enctype="multipart/form-data" novalidate>
+                        <input type="hidden" name="ed_token" value="<?php echo cr_h($ed_token);?>">
+                     <?php } else { ?>
                      <form name="GUARDA_REFERENCIA" id="form_referencia" action="guarda_referencia.php" method="post" class="needs-validation" enctype="multipart/form-data" novalidate>
                         <!-- Token del formulario: paciente y atención fijados al abrirlo (lo valida guarda_referencia.php) -->
                         <input type="hidden" name="ref_token" value="<?php echo cr_h($ref_token);?>">
+                     <?php } ?>
                         <div class="card shadow mb-4">
-                            <div class="card-header py-3">
-  
+                            <div class="card-header py-3 pd-encabezado">
                                 <h6 class="m-0 font-weight-bold text-primary">1.- IDENTIFICACIÓN DEL PACIENTE</h6>
+                                <?php echo pd_botones($link, $idnombre_integrante_ss, array("editar" => true)); // Documentos del paciente: CI y SEGURO ?>
                             </div>
                             <div class="card-body">
 
@@ -354,8 +308,8 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     <h6 class="text-primary">PERSONA CON DISCAPACIDAD:</h6>
                                     <select name="discapacidad" id="discapacidad" class="form-control" required>
                                         <option value="">Seleccione</option>
-                                        <option value="NO">NO</option>
-                                        <option value="SI">SI</option>
+                                        <option value="NO"<?php echo $sel('discapacidad', 'NO'); ?>>NO</option>
+                                        <option value="SI"<?php echo $sel('discapacidad', 'SI'); ?>>SI</option>
                                     </select>
                                     </div>
                                     <div class="col-sm-4"></div>
@@ -366,7 +320,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                 <div class="form-group row">                               
                                     <div class="col-sm-6">
                                     <h6 class="text-primary">NOMBRE DEL ACOMPAÑANTE:</h6>
-                                        <input type="text" class="form-control" value="" 
+                                        <input type="text" class="form-control" value="<?php echo cr_h($ev('nombre_acompanante')); ?>"
                                         name="nombre_acompanante" maxlength="100" required>
                                     </div>
                                     <div class="col-sm-6">
@@ -380,7 +334,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                         mysqli_field_seek($result1,0);
                                         while ($field1 = mysqli_fetch_field($result1)){
                                         } do {
-                                        echo "<option value=".$row1[0].">".$row1[1]."</option>";
+                                        echo "<option value=".$row1[0].$sel('idparentesco_acomp', $row1[0]).">".$row1[1]."</option>";
                                         } while ($row1 = mysqli_fetch_array($result1));
                                         } else {
                                         echo "No se encontraron resultados!";
@@ -392,14 +346,14 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                 <div class="form-group row">                               
                                     <div class="col-sm-6">
                                     <h6 class="text-primary">TEL/CEL DEL ACOMPAÑANTE:</h6>
-                                        <input type="text" inputmode="numeric" oninput="this.value = this.value.replace(/[^0-9]/g, '');" class="form-control" value=""             
-                                        name="celular_acompanante" maxlength="45">              
+                                        <input type="text" inputmode="numeric" oninput="this.value = this.value.replace(/[^0-9]/g, '');" class="form-control" value="<?php echo cr_h($ev('celular_acompanante')); ?>"
+                                        name="celular_acompanante" maxlength="45">
                                     </div>
 
                                     <div class="col-sm-6">
                                     <h6 class="text-primary">TEL/CEL DEL ESTABLECIMIENTO DE SALUD:</h6>
-                                        <input type="text" inputmode="numeric" oninput="this.value = this.value.replace(/[^0-9]/g, '');" class="form-control" value=""             
-                                        name="tel_establecimiento" maxlength="45" required >              
+                                        <input type="text" inputmode="numeric" oninput="this.value = this.value.replace(/[^0-9]/g, '');" class="form-control" value="<?php echo cr_h($ev('tel_establecimiento')); ?>"
+                                        name="tel_establecimiento" maxlength="45" required >
                                     </div>
                                 </div>
                                 
@@ -412,6 +366,17 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                         $result_se = mysqli_query($link,$sql_se);
                         $row_se = mysqli_fetch_array($result_se);
                         if (!$row_se) { $row_se = array_fill(0, 13, ''); }   // paciente sin signos vitales registrados
+                        if ($ref_edicion) {
+                            // Edición: los signos guardados de ESTA referencia (mismos índices que la consulta de arriba)
+                            $sv_e = $E['signos'] ? $E['signos'] : array();
+                            $row_se = array('');
+                            foreach (array('talla', 'peso', 'temperatura', 'frec_cardiaca', 'frec_respiratoria', 'presion_arterial', 'presion_arterial_d',
+                                           'saturacion', 'glascow', 'alergia', 'descripcion_alergia', 'imc') as $c_sv) {
+                                $row_se[] = isset($sv_e[$c_sv]) ? (string)$sv_e[$c_sv] : '';
+                            }
+                        }
+                        $alergia_si = $ref_edicion && $row_se[10] === 'SI';   // al crear, por defecto NO
+                        $alergia_desc = $alergia_si ? $row_se[11] : '';
                         ?>
 
                         <div class="card shadow mb-4">
@@ -485,12 +450,12 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     </div>  
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">ALÉRGIAS:</h6>
-                                    SI <input type="radio" name="alergia" value="SI" > </br>
-                                    NO <input type="radio" name="alergia" value="NO" checked >  
+                                    SI <input type="radio" name="alergia" value="SI"<?php echo $alergia_si ? ' checked' : ''; ?> > </br>
+                                    NO <input type="radio" name="alergia" value="NO"<?php echo $alergia_si ? '' : ' checked'; ?> >
                                     </div>
                                     <div class="col-sm-6">
                                     <h6 class="text-primary">DESCRIPCIÓN DE LA ALÉRGIA</h6>
-                                    <textarea class="form-control" rows="3" name="descripcion_alergia" id="descripcion_alergia" placeholder="Escriba o utilice el botón de dictado por voz" ></textarea>
+                                    <textarea class="form-control" rows="3" name="descripcion_alergia" id="descripcion_alergia" placeholder="Escriba o utilice el botón de dictado por voz" ><?php echo cr_h($alergia_desc); ?></textarea>
                                     
                                     <div class="invalid-feedback">Debe especificar a qué es alérgico.</div>
                                     
@@ -532,19 +497,19 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     </div>  
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">ALÉRGIAS:</h6>
-                                    SI <input type="radio" name="alergia" value="SI" > </br>
-                                    NO <input type="radio" name="alergia" value="NO" checked >  
+                                    SI <input type="radio" name="alergia" value="SI"<?php echo $alergia_si ? ' checked' : ''; ?> > </br>
+                                    NO <input type="radio" name="alergia" value="NO"<?php echo $alergia_si ? '' : ' checked'; ?> >
                                     </div>
                                     <div class="col-sm-6">
                                     <h6 class="text-primary">DESCRIPCIÓN DE LA ALÉRGIA</h6>
-                                    <textarea class="form-control" rows="3" name="descripcion_alergia" id="descripcion_alergia" placeholder="Escriba o utilice el botón de dictado por voz"></textarea>
+                                    <textarea class="form-control" rows="3" name="descripcion_alergia" id="descripcion_alergia" placeholder="Escriba o utilice el botón de dictado por voz"><?php echo cr_h($alergia_desc); ?></textarea>
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('descripcion_alergia')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>                            
                                     </div>
                                 </div>
 
                             <?php } ?>
 
-                        <?php  if ($row_n[7] == '1' && $edad >= 10) {  // Mujeres desde 10 años: pregunta de embarazo (mismo rango que los diagnósticos de embarazo) ?>
+                        <?php  if (!$ref_edicion && $row_n[7] == '1' && $edad >= 10) {  // Mujeres desde 10 años: pregunta de embarazo (mismo rango que los diagnósticos de embarazo). En edición no se muestra: los datos perinatales no se editan aquí ?>
                         <hr>                              
                         <div class="form-group row">
                             <div class="col-sm-6">
@@ -575,13 +540,13 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                 <div class="form-group row">                               
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">¿ESTUVO INTERNADO?:</h6>
-                                        SI <input type="radio" name="estuvo_internado" value="SI" > </br>
-                                        NO <input type="radio" name="estuvo_internado" value="NO" checked >                
+                                        SI <input type="radio" name="estuvo_internado" value="SI"<?php echo $sel('estuvo_internado', 'SI', 'checked'); ?> > </br>
+                                        NO <input type="radio" name="estuvo_internado" value="NO"<?php echo $ev('estuvo_internado') === 'SI' ? '' : ' checked'; ?> >
                                     </div>
 
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">DÍAS DE INTERNACIÓN:</h6>
-                                        <input type="number" class="form-control" value="" placeholder="Nº de Días"            
+                                        <input type="number" class="form-control" value="<?php echo $ev('estuvo_internado') === 'SI' ? cr_h($ev('dias_internacion')) : ''; ?>" placeholder="Nº de Días"
                                         name="dias_internacion" min="1" >
                                         <div class="invalid-feedback">Indique los días de internación.</div>               
                                     </div>
@@ -591,7 +556,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     <div class="form-group row"> 
                                     <div class="col-sm-12">
                                     <h6 class="text-primary">RESUMEN ANAMNESIS Y EXAMEN FISICO</h6>
-                                    <textarea class="form-control" rows="3" name="resumen_anamnesis" id="resumen_anamnesis" placeholder="Escriba o utilice el botón de dictado por voz"  required></textarea>
+                                    <textarea class="form-control" rows="3" name="resumen_anamnesis" id="resumen_anamnesis" placeholder="Escriba o utilice el botón de dictado por voz"  required><?php echo cr_h($ev('resumen_anamnesis')); ?></textarea>
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('resumen_anamnesis')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>
                                     </div>
                                 </div>
@@ -622,7 +587,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     while ($field_c = mysqli_fetch_field($result_c)){
                                     } do { ?>                            
                                             <div class="col-sm-2">
-                                            <h6 class="text-primary"><?php echo $row_c[1];?> : <input type="checkbox" class="chk-examen" data-nombre="<?php echo trim(strtoupper($row_c[1])); ?>" name="idexamen_complementario[<?php echo $numero_c;?>]" value="<?php echo $row_c[0];?>"></h6>    
+                                            <h6 class="text-primary"><?php echo $row_c[1];?> : <input type="checkbox" class="chk-examen" data-nombre="<?php echo trim(strtoupper($row_c[1])); ?>" name="idexamen_complementario[<?php echo $numero_c;?>]" value="<?php echo $row_c[0];?>"<?php echo ($E !== null && in_array((int)$row_c[0], $E['examenes'], true)) ? ' checked' : ''; ?>></h6>    
                                             </div>
                                     <?php
                                     $numero_c=$numero_c+1;
@@ -637,10 +602,9 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     <div class="col-sm-12">
                                     <h6 class="text-primary">ESPECIFIQUE : </h6>  
                                     
-                                    <textarea class="form-control" rows="3" name="especificacion_hallazgos" id="especificacion_hallazgos" placeholder="Escriba los hallazgos o utilice el botón de dictado por voz" required></textarea>
-                                    
-                                    <div class="invalid-feedback" style="margin-top: 5px;">Debe especificar a qué otros exámenes se refiere.</div>
-                                    
+                                    <!-- Opcional: el guardado no lo exige (puede no haber hallazgos que especificar) -->
+                                    <textarea class="form-control" rows="3" name="especificacion_hallazgos" id="especificacion_hallazgos" placeholder="Escriba los hallazgos o utilice el botón de dictado por voz (opcional)"><?php echo cr_h($ev('especificacion_hallazgos')); ?></textarea>
+
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('especificacion_hallazgos')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>  
                                     </div>
                                 </div>
@@ -656,21 +620,30 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                 <!-- Diagnósticos: el 1 es obligatorio (CIE-10); el 2 y el 3 son opcionales, pero si tienen texto deben tener CIE-10.
                                      El buscador es el mismo de la contrarreferencia (catálogo en caché) y no muestra como elegibles
                                      los diagnósticos que no corresponden al sexo o la edad del paciente. -->
-                                <?php for ($n = 0; $n < 3; $n++) { ?>
+                                <?php for ($n = 0; $n < 3; $n++) {
+                                    // En edición: diagnóstico guardado (el buscador queda bloqueado con el CIE-10 elegido, igual que al elegirlo)
+                                    $dx_e = ($E !== null && isset($E['diagnosticos'][$n])) ? $E['diagnosticos'][$n] : null;
+                                    $dx_elegido = $dx_e && $dx_e['id'] > 0 && $dx_e['cie'] !== '';
+                                ?>
                                 <div class="form-group row">
                                     <div class="col-sm-6">
                                     <h6 class="m-0 font-weight-bold text-primary">DIAGNÓSTICO ESPECÍFICO <?php echo $n + 1; ?></h6>
-                                    <textarea class="form-control" rows="3" name="diagnostico_presuntivo[<?php echo $n; ?>]" id="diagnostico_presuntivo[<?php echo $n; ?>]" placeholder="Escriba o utilice el botón de dictado por voz si corresponde"></textarea>
+                                    <textarea class="form-control" rows="3" name="diagnostico_presuntivo[<?php echo $n; ?>]" id="diagnostico_presuntivo[<?php echo $n; ?>]" placeholder="Escriba o utilice el botón de dictado por voz si corresponde"><?php echo $dx_e ? cr_h($dx_e['texto']) : ''; ?></textarea>
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('diagnostico_presuntivo[<?php echo $n; ?>]')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>
                                     </div>
                                     <div class="col-sm-6">
                                         <h6 class="m-0 font-weight-bold text-primary">CIE - 10<?php if ($n === 0) { ?> <span style="color: #e74a3b; font-size: 1.1em; font-weight: bold;" title="Campo obligatorio">*</span><?php } ?></h6>
                                         <div style="position: relative;">
-                                            <input type="text" class="form-control buscador-cie-inteligente" data-target="idpatologia_<?php echo $n; ?>" placeholder="Escriba para buscar patología o código CIE-10..." autocomplete="off">
+                                            <input type="text" class="form-control buscador-cie-inteligente" data-target="idpatologia_<?php echo $n; ?>" placeholder="Escriba para buscar patología o código CIE-10..." autocomplete="off"<?php
+                                                if ($dx_elegido) {
+                                                    echo ' value="' . cr_h($dx_e['patologia'] . ' - ' . $dx_e['cie']) . '" readonly'
+                                                       . ' style="background-color: #eaecf4; color: #2e59d9; cursor: not-allowed;"'
+                                                       . ' title="Para borrar o cambiar este diagnóstico haga doble clic (o presione la tecla Borrar)"';
+                                                } ?>>
                                             <div class="lista-flotante-cie" style="display: none; position: absolute; z-index: 1000; background: white; border: 1px solid #d1d3e2; border-radius: 0.35rem; width: 100%; max-height: 220px; overflow-y: auto; box-shadow: 0 4px 6px rgba(0,0,0,0.1);"></div>
                                         </div>
                                         <!-- ID del CIE-10 elegido (lo que recibe guarda_referencia.php, mismo nombre de siempre) -->
-                                        <input type="hidden" name="idpatologia[<?php echo $n; ?>]" id="idpatologia_<?php echo $n; ?>" value=""<?php echo $n === 0 ? ' required' : ''; ?>>
+                                        <input type="hidden" name="idpatologia[<?php echo $n; ?>]" id="idpatologia_<?php echo $n; ?>" value="<?php echo $dx_elegido ? (int)$dx_e['id'] : ''; ?>"<?php echo $n === 0 ? ' required' : ''; ?>>
                                         <?php if ($n === 0) { ?>
                                         <div class="invalid-feedback" style="margin-top: 5px;">Debe seleccionar de la lista el CIE-10 del diagnóstico principal.</div>
                                         <?php } else { ?>
@@ -693,7 +666,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     <div class="col-sm-12">
                                     <h6 class="text-primary mb-2">DETALLE DEL TRATAMIENTO:</h6>
                                     
-                                    <textarea class="form-control" rows="3" name="tratamiento_ref" id="tratamiento_ref" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="tratamiento_ref" id="tratamiento_ref" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($ev('tratamiento_ref')); ?></textarea>
                                     
                                     <div class="invalid-feedback">Por favor, escriba el tratamiento. Este campo es obligatorio.</div>
                                     
@@ -710,7 +683,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                             <div class="card-body">
                                 <div class="form-group row">                               
                                     <div class="col-sm-12">
-                                    <textarea class="form-control" rows="3" name="observaciones_ref" id="observaciones_ref" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="observaciones_ref" id="observaciones_ref" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($ev('observaciones_ref')); ?></textarea>
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('observaciones_ref')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
                                 </div>
@@ -735,7 +708,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                             mysqli_field_seek($result1,0);
                                             while ($field1 = mysqli_fetch_field($result1)){
                                             } do {
-                                            echo "<option value=".$row1[0].">".$row1[1]."</option>";
+                                            echo "<option value=".$row1[0].$sel('idconsentimiento', $row1[0]).">".$row1[1]."</option>";
                                             } while ($row1 = mysqli_fetch_array($result1));
                                             } else {
                                             echo "No se encontraron resultados!";
@@ -760,14 +733,25 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                         <h6 class="text-primary mb-3">ESCRIBA Y SELECCIONE EL ESTABLECIMIENTO:</h6>  
                                         
                                         <div style="position: relative;">
+                                            <?php if ($ref_edicion && (int)$E['idestablecimiento_receptor'] > 0) {
+                                                // Edición: el establecimiento guardado queda elegido (bloqueado); doble clic o Borrar para cambiarlo
+                                                $txt_receptor = trim($E['receptor_nombre'] . ' - ' . $E['receptor_nivel'] . ' - ' . $E['receptor_tipo'], ' -'); ?>
+                                            <input type="text" class="form-control" placeholder="Escriba el nombre del establecimiento receptor..." id="busqueda" autocomplete="off" required
+                                                   value="<?php echo cr_h($txt_receptor); ?>" readonly style="background-color: #eaecf4; color: #2e59d9; cursor: not-allowed;"
+                                                   title="Doble clic o presione Borrar (Backspace) para cambiar el establecimiento"/>
+                                            <?php } else { ?>
                                             <input type="text" class="form-control" placeholder="Escriba el nombre del establecimiento receptor..." id="busqueda" autocomplete="off" required/>
+                                            <?php } ?>
                                             
                                             <div class="invalid-feedback">Por favor, escriba y seleccione un establecimiento de la lista.</div>
 
                                             <div id="lista-flotante-eess" style="display: none; position: absolute; z-index: 1000; background: white; border: 1px solid #d1d3e2; border-radius: 0.35rem; width: 100%; max-height: 250px; overflow-y: auto; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-top: 2px;"></div>
                                         </div>
 
-                                        <select name="idestablecimiento_salud_r" id="resultado" style="display: none;"></select>                                    
+                                        <select name="idestablecimiento_salud_r" id="resultado" style="display: none;"><?php
+                                            if ($ref_edicion && (int)$E['idestablecimiento_receptor'] > 0) {
+                                                echo '<option value="' . (int)$E['idestablecimiento_receptor'] . '" selected>' . cr_h($txt_receptor) . '</option>';
+                                            } ?></select>
                                     </div>   
                                 </div> 
                             </div>
@@ -779,45 +763,94 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                         <div class="card shadow mb-4">
                             <div class="card-header py-3 d-flex flex-row align-items-center justify-content-between">
                                 <h6 class="m-0 font-weight-bold text-primary"><i class="fas fa-paperclip"></i> ARCHIVOS ADJUNTOS </h6>
-                                <button type="button" id="btn-previsualizar-pdf" class="btn btn-sm btn-outline-info shadow-sm" data-toggle="collapse" data-target="#visorColapsableForm" aria-expanded="false" aria-controls="visorColapsableForm" style="display: none;">
-                                    <i class="fas fa-eye"></i> VER / OCULTAR PDF
-                                </button>
+                                <span class="small text-gray-600" data-va-contador="subida_ref">Opcional</span>
                             </div>
                             <div class="card-body">
                                 <div class="form-group row">                               
                                     <div class="col-sm-12">
-                                        <h6 class="text-primary mb-3">ARRASTRE O SELECCIONE FOTOGRAFÍAS, EXÁMENES DE LABORATORIO O ECOGRAFÍAS DEL PACIENTE:</h6>
-                                        
-                                        <div id="dropzone" class="dropzone-safci" onclick="document.getElementById('input_archivos').click()">
-                                            <i class="fas fa-cloud-upload-alt dropzone-icon" style="font-size: 2.5rem; margin-bottom: 5px;"></i>
-                                            <h6 class="font-weight-bold text-secondary mb-1">Arrastre sus archivos aquí</h6>
-                                            <p class="text-muted small mb-0">o haga clic para examinar el dispositivo</p>
-                                            <p class="text-xs text-primary mt-1 font-weight-bold mb-0">Formatos permitidos: JPG, JPEG, PNG, PDF &middot; Tamaño máximo total: <?php echo cr_limite_adjunto_mb(); ?> MB</p>
-                                            <input type="file" id="input_archivos" multiple accept="image/jpeg, image/png, application/pdf" style="display: none;">
-                                        </div>
-
-                                        <div id="preview-gallery" class="preview-grid"></div>
-
-                                        <input type="file" id="pdf_final_oculto" name="archivo_referencia_pdf" style="display: none;">
-                                        
-                                        <div class="collapse mt-4" id="visorColapsableForm">
-                                            <div class="embed-responsive" style="height: 500px; border: 1px solid #d1d3e2; border-radius: 8px; overflow: hidden; background-color: #eaecf4;">
-                                                <iframe id="visor_pdf_final" src="" style="width: 100%; height: 100%; border: none;" allowfullscreen></iframe>
+                                        <?php if ($ref_edicion) {
+                                            // Edición: el adjunto actual se mantiene salvo que se elija reemplazarlo o quitarlo (el PDF anterior nunca se borra del servidor)
+                                            $adj_actual = trim($ev('file_ref'));
+                                            $adj_existe = $adj_actual !== '' && file_exists(dirname(__DIR__) . "/files_ref/" . $adj_actual); ?>
+                                        <div class="border rounded p-3 mb-3 bg-light" id="opciones-adjunto">
+                                            <?php if ($adj_existe) { ?>
+                                            <?php echo va_tarjeta($adj_actual, 'REF', array('titulo' => 'ADJUNTO ACTUAL', 'texto' => 'Es el que se envió con la referencia.', 'compacta' => true)); ?>
+                                            <?php } else { ?>
+                                            <h6 class="text-primary mb-2">ADJUNTO ACTUAL:</h6>
+                                            <p class="mb-2 text-gray-600">La referencia no tiene adjunto.</p>
+                                            <?php } ?>
+                                            <h6 class="text-primary mt-2 mb-1">¿QUÉ HACER CON EL ADJUNTO?</h6>
+                                            <div class="custom-control custom-radio">
+                                                <input type="radio" id="adj_mantener" name="accion_adjunto" value="mantener" class="custom-control-input" checked>
+                                                <label class="custom-control-label" for="adj_mantener"><?php echo $adj_existe ? 'Mantener el actual' : 'Sin adjunto'; ?></label>
                                             </div>
+                                            <div class="custom-control custom-radio">
+                                                <input type="radio" id="adj_reemplazar" name="accion_adjunto" value="reemplazar" class="custom-control-input">
+                                                <label class="custom-control-label" for="adj_reemplazar"><?php echo $adj_existe ? 'Reemplazar por otros archivos' : 'Agregar archivos'; ?></label>
+                                            </div>
+                                            <?php if ($adj_existe) { ?>
+                                            <div class="custom-control custom-radio">
+                                                <input type="radio" id="adj_quitar" name="accion_adjunto" value="quitar" class="custom-control-input">
+                                                <label class="custom-control-label" for="adj_quitar">Quitar el adjunto</label>
+                                            </div>
+                                            <?php } ?>
                                         </div>
+                                        <div id="zona-adjunto-nuevo" style="display: none;">
+                                        <?php } ?>
+                                        <?php
+                                        // Zona para adjuntar: pieza compartida (comun/inc_visor_adjunto.php), mismos id que usa el JavaScript de abajo
+                                        echo va_subida(array(
+                                            'raiz' => 'subida_ref', 'color' => 'azul',
+                                            'id_dropzone' => 'dropzone', 'id_input' => 'input_archivos', 'id_galeria' => 'preview-gallery',
+                                            'id_oculto' => 'pdf_final_oculto', 'name_oculto' => 'archivo_referencia_pdf', 'id_iframe' => 'visor_pdf_final',
+                                            't1' => 'Arrastre aquí los exámenes complementarios del paciente',
+                                            't2' => 'Ecografías, laboratorios, radiografías, fotografías, etc. · o use el botón · se unen en un solo PDF',
+                                            'limite_mb' => cr_limite_adjunto_mb(),
+                                            'texto_listo' => 'Así lo verá el establecimiento que recibe.',
+                                            'nombre_pdf' => 'nueva_referencia',
+                                        ));
+                                        ?>
+                                        <?php if ($ref_edicion) { ?></div><?php } ?>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                            <div class="text-center">   
-                                <div class="form-group row">
+                        <?php if ($ref_edicion) { ?>
+                        <div class="card shadow mb-4 border-left-warning">
+                            <div class="card-header py-3">
+                                <h6 class="m-0 font-weight-bold text-warning"><i class="fas fa-pencil-alt"></i> MOTIVO DE LA EDICIÓN</h6>
+                            </div>
+                            <div class="card-body">
+                                <div class="form-group row mb-0">
                                     <div class="col-sm-12">
-                                        <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#examplemodal_f">
-                                        REGISTRAR REFERENCIA
-                                        </button>  
-                                    </div>                              
-                                </div>                            
+                                        <h6 class="text-primary">¿POR QUÉ SE CORRIGE ESTA REFERENCIA?</h6>
+                                        <textarea class="form-control" rows="2" name="motivo_edicion" id="motivo_edicion" maxlength="255" required
+                                                  placeholder="Ej.: el hospital no cuenta con el especialista; se corrige el diagnóstico..."></textarea>
+                                        <div class="invalid-feedback">Escriba el motivo de la edición (queda en el historial).</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <?php } ?>
+
+                            <!-- Botón de registro: en su lugar normal; pasa a flotar (mismo tamaño) solo después de
+                                 intentar registrar con campos pendientes, para no tener que bajar hasta aquí otra vez -->
+                            <style>
+                                #barra-registrar.flotante { position: fixed; bottom: 16px; z-index: 1030; pointer-events: none; margin: 0; }
+                                #barra-registrar.flotante button { pointer-events: auto; box-shadow: 0 .5rem 1rem rgba(58,59,69,.25); }
+                            </style>
+                            <div id="espacio-barra-registrar" style="height: 70px; display: none;"></div>
+                            <div id="barra-registrar" class="text-center mb-3">
+                                <button type="button" class="btn <?php echo $ref_edicion ? 'btn-warning' : 'btn-primary'; ?>" data-toggle="modal" data-target="#examplemodal_f">
+                                <?php echo $ref_edicion ? 'GUARDAR CAMBIOS' : 'REGISTRAR REFERENCIA'; ?>
+                                </button>
+                                <?php if ($ref_edicion) { // Edición: CANCELAR vuelve a la lista sin guardar nada ?>
+                                <button type="button" class="btn btn-secondary ml-2"
+                                        onclick="if (confirm('¿Cancelar la edición? No se guardará ningún cambio.')) { window.location.href = 'referencias_establecimiento.php'; }">
+                                CANCELAR
+                                </button>
+                                <?php } ?>
                             </div>
 
 
@@ -826,20 +859,26 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                                     <div class="modal-dialog" role="document">
                                         <div class="modal-content">
                                             <div class="modal-header">
-                                            <h5 class="modal-title" id="examplemodal_fLabel">REGISTRAR REFERENCIA</h5>
+                                            <h5 class="modal-title" id="examplemodal_fLabel"><?php echo $ref_edicion ? 'GUARDAR CAMBIOS' : 'REGISTRAR REFERENCIA'; ?></h5>
                                             <button type="button" class="close" data-dismiss="modal" aria-label="Close">
                                             <span aria-hidden="true">&times;</span>
                                             </button>
                                             </div>
                                             <div class="modal-body">
 
+                                                <?php if ($ref_edicion) { ?>
+                                                ¿Está seguro de guardar los cambios de la referencia?
+                                                Solo se registrarán los datos que modificó, con el motivo que escribió.
+                                                <?php } else { ?>
                                                 Esta seguro de Registrar la Referencia?
                                                 posteriormente no se podran realizar cambios.
+                                                <?php } ?>
+                                                <?php echo pd_aviso_referencia($link, $idnombre_integrante_ss); // aviso si falta el CI o el SEGURO (no bloquea) ?>
 
                                             </div>
                                             <div class="modal-footer">
                                             <button type="button" class="btn btn-secondary" data-dismiss="modal">CANCELAR</button>
-                                            <button type="button" id="btn-confirmar-registro" class="btn btn-primary pull-center">CONFIRMAR REGISTRO</button>    
+                                            <button type="button" id="btn-confirmar-registro" class="btn btn-primary pull-center"><?php echo $ref_edicion ? 'CONFIRMAR CAMBIOS' : 'CONFIRMAR REGISTRO'; ?></button>
                                             </div>
                                         </div>
                                     </div>
@@ -906,7 +945,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
         SesionAviso.iniciar({
             idusuario: <?php echo (int)$idusuario_ss; ?>,
             limiteServidor: <?php echo (int)ini_get('session.gc_maxlifetime'); ?>,
-            formularioRecuperable: true
+            formularioRecuperable: <?php echo $ref_edicion ? 'false' : 'true'; // la edición usa un token de sesión ?>
         });
     </script>
 
@@ -1048,6 +1087,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                 var discapacidad = $(this).val();
                 $.post("persona_discapacidad.php", { discapacidad: discapacidad }, function (data) {
                     $("#persona_discapacidad").html(data);
+                    if (window.refAplicarGuardado) window.refAplicarGuardado('discapacidad');   // edición: tipo y nivel guardados
 
                     $("#persona_discapacidad select[required], #persona_discapacidad input[required]").each(function () {
                         var campoActual = $(this);
@@ -1080,6 +1120,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
 
                 $.post("establecimiento_salud_especialidad.php", { establecimiento_salud: establecimiento_salud }, function (data) {
                     $("#especialidad_eess").html(data);
+                    if (window.refAplicarGuardado) window.refAplicarGuardado('especialidad');   // edición: motivo y especialidad guardados
 
                     $("#especialidad_eess select[required]").each(function () {
                         var selectActual = $(this);
@@ -1104,6 +1145,39 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                 });
             });
         });
+    </script>
+
+    <!-- Botón REGISTRAR flotante: se activa al intentar registrar con campos pendientes;
+         queda centrado sobre la tarjeta del formulario (no sobre toda la pantalla). Igual que en la contrarreferencia. -->
+    <script>
+        (function () {
+            var barra   = document.getElementById('barra-registrar');
+            var espacio = document.getElementById('espacio-barra-registrar');
+            var form    = document.querySelector('form[name="GUARDA_REFERENCIA"]');
+            var zona    = form ? (form.closest('.card') || form) : null;
+            var activo  = false;
+            if (!barra || !zona) return;
+
+            function alinear() {
+                if (!activo) return;
+                var r = zona.getBoundingClientRect();
+                barra.style.left  = r.left + 'px';
+                barra.style.width = r.width + 'px';
+            }
+
+            window.activarBotonFlotante = function () {
+                if (activo) return;
+                activo = true;
+                barra.classList.add('flotante');
+                if (espacio) espacio.style.display = 'block';
+                alinear();
+                window.addEventListener('resize', alinear);
+                if (window.ResizeObserver) { new ResizeObserver(alinear).observe(zona); }   // ej. al ocultar/mostrar el menú lateral
+                document.querySelectorAll('#sidebarToggle, #sidebarToggleTop').forEach(function (b) {
+                    b.addEventListener('click', function () { setTimeout(alinear, 350); });
+                });
+            };
+        })();
     </script>
 
     <script>
@@ -1223,6 +1297,15 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
 
                 // 4. Adjuntos: deben estar listos y no superar el tamaño máximo
                 var dropzone = document.getElementById('dropzone');
+                // Edición: si eligió reemplazar o agregar adjuntos, debe haber archivos
+                var accionAdj = form.querySelector('input[name="accion_adjunto"]:checked');
+                var pdfElegido = document.getElementById('pdf_final_oculto');
+                if (!hayErrores && accionAdj && accionAdj.value === 'reemplazar' && window.estadoAdjuntosRef === 'listo'
+                    && !(pdfElegido && pdfElegido.files && pdfElegido.files.length > 0)) {
+                    hayErrores = true;
+                    alert('Eligió reemplazar o agregar adjuntos, pero no agregó ningún archivo. Agregue los archivos o elija "Mantener".');
+                    if (!primerInvalido) primerInvalido = dropzone;
+                }
                 if (!hayErrores && window.estadoAdjuntosRef === 'procesando') {
                     hayErrores = true;
                     alert('Los archivos adjuntos todavía se están preparando. Espere unos segundos y vuelva a presionar CONFIRMAR REGISTRO.');
@@ -1245,6 +1328,8 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
 
                 // 5. Con errores: cerrar la confirmación y llevar al primer campo pendiente
                 if (hayErrores) {
+                    // Desde ahora el botón REGISTRAR flota, para volver a intentar sin bajar hasta el final
+                    if (window.activarBotonFlotante) window.activarBotonFlotante();
                     cerrarModal();
                     setTimeout(function () {
                         document.body.classList.remove('modal-open');
@@ -1352,8 +1437,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
             const inputArchivos    = document.getElementById('input_archivos');
             const previewGallery   = document.getElementById('preview-gallery');
             const inputOcultoPDF   = document.getElementById('pdf_final_oculto');
-            const visorPdf         = document.getElementById('visor_pdf_final');
-            const btnPrevisualizar = document.getElementById('btn-previsualizar-pdf');
+            const zonaSubida       = VisorAdjunto.subida('subida_ref');   // miniaturas, peso usado y tarjeta "PDF listo" (comun/visor_adjunto.js)
             const LIMITE_ADJUNTO   = <?php echo (int)cr_limite_adjunto(); ?>;
 
             let archivosAdjuntos = [];
@@ -1469,45 +1553,16 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                 previewGallery.innerHTML = '';
 
                 if (archivosAdjuntos.length === 0) {
-                    btnPrevisualizar.style.display = 'none';
-                    $('#visorColapsableForm').collapse('hide');
-                    visorPdf.src = '';
+                    zonaSubida.vacio();
                     inputOcultoPDF.files = (new DataTransfer()).files;
                     window.estadoAdjuntosRef = 'listo';
                     return;
                 }
                 window.estadoAdjuntosRef = 'procesando';
 
-                // Miniaturas
-                archivosAdjuntos.forEach(function (adj, index) {
-                    const div = document.createElement('div');
-                    div.className = 'thumb-item';
-
-                    if (adj.tipo === 'png' || adj.tipo === 'jpg') {
-                        const img = document.createElement('img');
-                        img.src = URL.createObjectURL(adj.file);
-                        div.appendChild(img);
-                    } else {
-                        div.innerHTML = '<i class="fas fa-file-pdf thumb-pdf-icon"></i>';
-                    }
-
-                    const btnQuitar = document.createElement('button');
-                    btnQuitar.type = 'button';
-                    btnQuitar.className = 'btn-remove-thumb';
-                    btnQuitar.title = 'Quitar este archivo';
-                    btnQuitar.innerHTML = '<i class="fas fa-times"></i>';
-                    btnQuitar.onclick = function (e) { e.stopPropagation(); eliminarArchivo(index); };
-
-                    const nombre = document.createElement('div');
-                    nombre.className = 'thumb-name';
-                    nombre.textContent = adj.file.name;
-
-                    div.appendChild(btnQuitar);
-                    div.appendChild(nombre);
-                    previewGallery.appendChild(div);
-                });
-
-                btnPrevisualizar.style.display = 'inline-block';
+                // Miniaturas (con número de orden, nombre, peso y botón rojo para quitar)
+                zonaSubida.miniaturas(archivosAdjuntos, eliminarArchivo);
+                zonaSubida.procesando();
 
                 // Unión de todos los archivos en un solo PDF
                 try {
@@ -1535,7 +1590,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                     if (miGeneracion !== generacionPDF) return;   // hubo un cambio más reciente
                     const blob = new Blob([pdfBytes], { type: 'application/pdf' });
 
-                    visorPdf.src = URL.createObjectURL(blob);
+                    zonaSubida.listo(blob, pdfDoc.getPageCount(), LIMITE_ADJUNTO);   // tarjeta "PDF listo" con VER / ABRIR EN VENTANA
 
                     const archivoFinal = new File([blob], "Adjuntos_Referencia.pdf", { type: "application/pdf" });
                     const dt = new DataTransfer();
@@ -1553,6 +1608,7 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
                     console.error('Error al preparar los adjuntos de la referencia:', error);
                     inputOcultoPDF.files = (new DataTransfer()).files;   // no enviar un PDF incompleto
                     window.estadoAdjuntosRef = 'error';
+                    zonaSubida.error();
                     alert('No se pudieron preparar los archivos adjuntos. Quite el último archivo agregado e intente nuevamente.');
                 }
             }
@@ -1632,6 +1688,47 @@ $ref_token = ref_token_crear($idnombre_integrante_ss, $idatencion_psafci_ss, $id
             setTimeout(evaluarAlergia, 200);
         });
     </script>
+
+    <?php if ($ref_edicion) { ?>
+    <script>
+        // MODO EDICIÓN: completa los campos que se cargan por AJAX (tipo/nivel de discapacidad, motivo y especialidad)
+        // con lo guardado, y muestra la zona de archivos solo si se elige reemplazar o agregar el adjunto.
+        (function () {
+            var guardado = <?php echo json_encode(array(
+                'idtipo_discapacidad'  => (int)$E['idtipo_discapacidad'],
+                'idnivel_discapacidad' => (int)$E['idnivel_discapacidad'],
+                'idmotivo_referencia'  => (int)$E['idmotivo_referencia'],
+                'idespecialidad_medica'=> (int)$E['idespecialidad_medica'],
+            )); ?>;
+            var aplicado = {};
+            window.refAplicarGuardado = function (que) {
+                if (aplicado[que]) return;          // solo la primera vez: si el médico cambia algo, se respeta
+                aplicado[que] = true;
+                if (que === 'discapacidad') {
+                    if (guardado.idtipo_discapacidad)  $('#idtipo_discapacidad').val(String(guardado.idtipo_discapacidad));
+                    if (guardado.idnivel_discapacidad) $('#idnivel_discapacidad').val(String(guardado.idnivel_discapacidad));
+                } else if (que === 'especialidad') {
+                    if (guardado.idmotivo_referencia)   $('#idmotivo_referencia').val(String(guardado.idmotivo_referencia));
+                    if (guardado.idespecialidad_medica) $('#idespecialidad_medica').val(String(guardado.idespecialidad_medica));
+                }
+            };
+            $(function () {
+                if ($('#discapacidad').val() === 'SI') { $('#discapacidad').trigger('change'); }
+                else { aplicado.discapacidad = true; }
+                if ($('#resultado').val()) { $('#resultado').trigger('change'); }
+
+                var zona = document.getElementById('zona-adjunto-nuevo');
+                function zonaAdjunto() {
+                    var a = document.querySelector('input[name="accion_adjunto"]:checked');
+                    if (zona) zona.style.display = (a && a.value === 'reemplazar') ? 'block' : 'none';
+                }
+                document.querySelectorAll('input[name="accion_adjunto"]').forEach(function (r) { r.addEventListener('change', zonaAdjunto); });
+                zonaAdjunto();
+            });
+        })();
+    </script>
+    <?php } ?>
+<?php include(__DIR__ . "/../comun/boton_subir.php"); ?>
 
 </body>
 </html>

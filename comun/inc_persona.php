@@ -1813,7 +1813,8 @@ function per_resultado_encabezado_nombre(array $ctx, array $personas, $instrucci
  * Tarjeta de una persona encontrada (fila de per_buscar_ci).
  * $op: color ('info'|'primary'), ultima_atencion (bool), botones (HTML ya escapado del módulo),
  *      editar (id del modal de corrección: enlace discreto "Corregir datos" dentro del recuadro de datos),
- *      historia (bool: enlace "Historia clínica" debajo de "Corregir datos").
+ *      historia (bool: enlace "Historia clínica" debajo de "Corregir datos"),
+ *      documentos (HTML de pd_botones: botones CI / SEGURO del paciente, arriba de los enlaces).
  */
 function per_tarjeta_persona(array $p, array $op = array())
 {
@@ -1822,6 +1823,9 @@ function per_tarjeta_persona(array $p, array $op = array())
     $botones  = isset($op['botones']) ? $op['botones'] : '';
     $editar   = isset($op['editar']) ? (string)$op['editar'] : '';
     $enlaces  = array();
+    if (!empty($op['documentos'])) {
+        $enlaces[] = $op['documentos'];   // botones [CI] [SEGURO] (comun/inc_documento_paciente.php)
+    }
     if (!empty($op['historia'])) {
         // Mismo botón y destino que HISTORIA CLÍNICA de produccion_servicios/mostrar_atencion_psafci.php (arriba)
         $enlaces[] = '<a class="btn btn-info btn-icon-split enlace-historia" href="../produccion_servicios/imprime_historia_clinica_ps.php?idnombre_integrante=' . (int)$p['idnombre'] . '" target="_blank"'

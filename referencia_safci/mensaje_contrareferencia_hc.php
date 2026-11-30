@@ -14,18 +14,23 @@ $perfil_ss     =  $_SESSION['perfil_ss'];
 // debe existir el tramo de contrarreferencia enviado DESDE el establecimiento del usuario.
 $idreferencia_hc_ss = isset($_GET['idref']) ? (int)$_GET['idref'] : 0;
 $adjunto_fallido    = (isset($_GET['adj']) && $_GET['adj'] === '0');
+// Después de EDITAR la contrarreferencia (guarda_edicion_contrarreferencia.php): misma pantalla, con el aviso de edición
+$editada     = isset($_GET['ed']);
+$sin_cambios = isset($_GET['sin']);
 
 $row = null;
 $codigo_referencia = '';
 if ($idreferencia_hc_ss > 0) {
     $eess_usuario = cr_eess_usuario($link, $idusuario_ss);
+    // En una edición, un ADMINISTRADOR puede no ser del establecimiento que contrarrefirió
+    $es_admin_ed = ($editada && (string)$perfil_ss === 'ADMINISTRADOR') ? 1 : 0;
     $tramo = cr_fila($link,
         "SELECT d.idestablecimiento_salud_r, r.codigo
            FROM deriva_referencia_hc d
      INNER JOIN referencia_hc r ON r.idreferencia_hc = d.idreferencia_hc
-          WHERE d.idreferencia_hc = ? AND d.idestablecimiento_salud_o = ? AND r.idestado_referencia = '2'
+          WHERE d.idreferencia_hc = ? AND (d.idestablecimiento_salud_o = ? OR ? = 1) AND r.idestado_referencia = '2'
        ORDER BY d.idderiva_referencia_hc DESC LIMIT 1",
-        'ii', array($idreferencia_hc_ss, $eess_usuario));
+        'iii', array($idreferencia_hc_ss, $eess_usuario, $es_admin_ed));
 
     if ($tramo) {
         $codigo_referencia = $tramo['codigo'];
@@ -101,7 +106,9 @@ $h = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
                 <div class="row">
                     <div class="col-lg-12">
                     <div class="p-3">               
-                    <div class="text-center">                       
+                    <div class="text-center">
+                    <!-- VOLVER (como en las demás pantallas) -->
+                    <a href="<?php echo $editada ? 'contrarreferencias_establecimiento.php' : 'admitidos_referencia.php'; ?>"><h6 class="text-info"><- VOLVER</h6></a>
                     <hr>
                     <?php if ($caso_valido) { ?>
                     <h4 class="text-success">SE HA CONTRARREFERIDO AL PACIENTE</h4>
@@ -110,8 +117,14 @@ $h = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
                     <h4 class="text-secundary"><?php echo $h($row[2]);?></h4>
                     <h4 class="text-secundary"><?php echo $h($row[3]);?> - <?php echo $h($row[4]);?></h4>
                     <h5 class="text-primary">CÓDIGO DE REFERENCIA: <?php echo $h($codigo_referencia);?></h5>
+                    <?php if ($editada) { ?>
+                    <div class="alert alert-warning mt-3">
+                        <i class="fas fa-pencil-alt"></i> <strong>CONTRARREFERENCIA EDITADA.</strong>
+                        <?php echo $sin_cambios ? 'No se realizó ningún cambio: los datos eran iguales a los guardados.' : 'Los cambios quedaron registrados en el historial.'; ?>
+                    </div>
+                    <?php } ?>
                     <?php if ($adjunto_fallido) { ?>
-                    <div class="alert alert-warning mt-3">La contrarreferencia se registró, pero el archivo adjunto no se pudo guardar. Comuníquese con el administrador si necesita adjuntarlo.</div>
+                    <div class="alert alert-warning mt-3"><?php echo $editada ? 'Los cambios se guardaron, pero el nuevo archivo adjunto no se pudo guardar (se conserva el anterior). Vuelva a editar la contrarreferencia para adjuntarlo.' : 'La contrarreferencia se registró, pero el archivo adjunto no se pudo guardar. Comuníquese con el administrador si necesita adjuntarlo.'; ?></div>
                     <?php } ?>
                     </br>
                         <a class="btn btn-success btn-icon-split" href="../referencia_safci/imprime_formulario_d7a.php?idreferencia_hc=<?php echo (int)$idreferencia_hc_ss;?>" target="_blank" onClick="window.open(this.href, this.target, 'width=900,height=1000,top=50, left=600, scrollbars=YES'); return false;">
@@ -126,7 +139,20 @@ $h = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
                     <?php } ?>
                     </br>
                     </br>
-                    <a href="admitidos_referencia.php"><h6>IR A BANDEJA DE ADMITIDOS -></h6></a>
+                    <!-- Enlaces: subrayados y con ícono al inicio para distinguirlos del texto del mensaje -->
+                    <style>
+                        .enlace-msg { display: inline-block; text-decoration: underline; text-underline-offset: 3px; margin: .25rem 0; }
+                        .enlace-msg:hover, .enlace-msg:focus { color: #224abe; text-decoration-thickness: 2px; }
+                        .enlace-msg h6 { margin: 0; }
+                    </style>
+                    <?php if ($editada) { ?>
+                    <?php if (!$sin_cambios) { ?>
+                    <a class="enlace-msg" href="historial_edicion.php?m=CONTRARREFERENCIA&id=<?php echo (int)$idreferencia_hc_ss; ?>" title="Se abre en otra ventana" onclick="window.open(this.href, 'historial', 'width=900,height=700,top=60,left=300,scrollbars=yes'); return false;"><h6><i class="fas fa-book"></i> VER HISTORIAL DE EDICIONES <i class="fas fa-external-link-alt fa-xs"></i></h6></a><br>
+                    <?php } ?>
+                    <a class="enlace-msg" href="contrarreferencias_establecimiento.php"><h6><i class="fas fa-arrow-left"></i> VOLVER A LAS CONTRARREFERENCIAS DEL ESTABLECIMIENTO</h6></a>
+                    <?php } else { ?>
+                    <a class="enlace-msg" href="admitidos_referencia.php"><h6><i class="fas fa-arrow-left"></i> IR A LA BANDEJA DE ADMITIDOS</h6></a>
+                    <?php } ?>
                     <h4></h4>
                     </div>
 <!-- END Del TITULO de la pagina ---->

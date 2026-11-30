@@ -224,7 +224,9 @@ $row_n=mysqli_fetch_array($result_n);
 
             <?php
             $sql_sg =" SELECT idsigno_vital_psafci, talla, peso, temperatura, frec_cardiaca, frec_respiratoria, presion_arterial, presion_arterial_d, saturacion, glascow, alergia, ";
-            $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$row_ref[7]' AND idatencion_psafci='$row_ref[5]' ORDER BY idsigno_vital_psafci DESC LIMIT 1 ";
+            // Signos de ESTA referencia (REF); si es un registro antiguo sin vínculo, el último de la atención sin dueño
+            $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$row_ref[7]' AND idatencion_psafci='$row_ref[5]' ";
+            $sql_sg.=" AND ((idreferencia_hc='" . (int)$row_ref[0] . "' AND origen_ref='REF') OR idreferencia_hc IS NULL) ORDER BY (idreferencia_hc IS NOT NULL) DESC, idsigno_vital_psafci DESC LIMIT 1 ";
             $result_sg = mysqli_query($link,$sql_sg);
             $row_sg = mysqli_fetch_array($result_sg);
             ?> 
@@ -511,11 +513,20 @@ $row_n=mysqli_fetch_array($result_n);
             </tr>
           <tr>
             <td bgcolor="#e7eaf0" style="font-size: 12px; font-family: Arial;">FIRMA PACIENTE:</td>
-            <td colspan="3" style="font-size: 12px; font-family: Arial;">&nbsp;</td>
+            <?php
+            // Aclaración de firma: nombre impreso, pequeño y abajo, para que la firma tenga todo el espacio de arriba
+            $aclaracion_paciente = trim(mb_strtoupper(trim($row_n[1]) . ' ' . trim($row_n[2]) . ' ' . trim($row_n[3]), 'UTF-8'));
+            $aclaracion_acomp    = trim(mb_strtoupper((string)$row_ref[9], 'UTF-8'));
+            ?>
+            <td colspan="3" style="font-size: 12px; font-family: Arial; vertical-align: bottom; text-align: center; height: 34px;">
+              <span style="font-size: 8px; color: #333;"><?php echo htmlspecialchars($aclaracion_paciente, ENT_QUOTES, 'UTF-8');?></span>
+            </td>
             <td bgcolor="#e7eaf0" style="font-size: 12px; font-family: Arial;">CI:</td>
             <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $row_n[4];?></td>
             <td bgcolor="#e7eaf0" style="font-size: 12px; font-family: Arial;">FIRMA DEL ACOMPAÑANTE:</td>
-            <td colspan="3" style="font-size: 12px; font-family: Arial;">&nbsp;</td>
+            <td colspan="3" style="font-size: 12px; font-family: Arial; vertical-align: bottom; text-align: center;">
+              <span style="font-size: 8px; color: #333;"><?php echo htmlspecialchars($aclaracion_acomp, ENT_QUOTES, 'UTF-8');?></span>
+            </td>
             <td bgcolor="#e7eaf0" style="font-size: 12px; font-family: Arial;">CI:</td>
             <td style="font-size: 12px; font-family: Arial;">&nbsp;</td>
           </tr>

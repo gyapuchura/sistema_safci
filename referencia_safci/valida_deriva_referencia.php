@@ -29,6 +29,14 @@ $_SESSION['idreferencia_hc_ss']         = $idreferencia_hc;
 $_SESSION['idatencion_psafci_ss']       = $idatencion_psafci;
 $_SESSION['idestablecimiento_salud_ss'] = $idestablecimiento_salud;
 
+// Destino de la derivación al abrir la admisión: guarda_admision_referencia.php comprueba que no haya cambiado
+// (la referencia pudo ser reasignada a otro establecimiento mientras el formulario estaba abierto)
+$row_dd = mysqli_fetch_array(mysqli_query($link, "SELECT idestablecimiento_salud_r FROM deriva_referencia_hc WHERE idderiva_referencia_hc='" . (int)$idderiva_referencia_hc . "'"));
+if (!isset($_SESSION['admision_destino_ss']) || !is_array($_SESSION['admision_destino_ss'])) {
+    $_SESSION['admision_destino_ss'] = array();
+}
+$_SESSION['admision_destino_ss'][(int)$idderiva_referencia_hc] = $row_dd ? (int)$row_dd[0] : 0;
+
 $_SESSION['idnombre_integrante_ss']     = $idnombre_integrante;
 $_SESSION['edad_ss']                    = $edad;
 $_SESSION['idintegrante_cf_ss']         = $idintegrante_cf;

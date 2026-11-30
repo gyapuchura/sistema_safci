@@ -1,7 +1,8 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
-<?php include("inc_contrareferencia.php"); ?>
-<?php include("../comun/inc_cie10.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
+<?php include_once("inc_contrareferencia.php"); ?>
+<?php include_once("../comun/inc_cie10.php"); ?>
 <?php
 // Desactiva todos los avisos de PHP
 error_reporting(E_ALL ^ E_NOTICE);
@@ -16,6 +17,33 @@ $gestion    = date("Y");
 $idusuario_ss  =  $_SESSION['idusuario_ss'];
 $idnombre_ss   =  $_SESSION['idnombre_ss'];
 $perfil_ss     =  $_SESSION['perfil_ss'];
+
+// =========================================================================
+// MODO EDICIÓN: editar_contrarreferencia.php?id=N usa ESTE MISMO formulario, lleno con lo guardado.
+// =========================================================================
+$cref_edicion = defined('CREF_MODO_EDICION');
+$C = null;   // valores guardados de la contrarreferencia (solo en edición)
+if ($cref_edicion) {
+    include_once("inc_edicion.php");
+    $idreferencia_hc_ss = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+    $regla = ed_regla_contrarreferencia($link, $idreferencia_hc_ss, (int)$idusuario_ss, $perfil_ss);
+    if (!$regla['ok']) {
+        cr_aviso("No se puede editar esta contrarreferencia.\n" . $regla['motivo']);
+    }
+    $C = cr_valores_guardados($link, $idreferencia_hc_ss);
+    $idderiva_referencia_hc_ss  = (int)$regla['datos']['idderiva_vuelta'];
+    $idatencion_psafci_ss       = (int)$C['idatencion_psafci'];
+    $idestablecimiento_salud_ss = (int)$C['idestablecimiento_receptor'];
+    $idnombre_integrante_ss     = (int)$C['idnombre'];
+    $pac_cref = cr_fila($link, "SELECT fecha_nac FROM nombre WHERE idnombre = ?", 'i', array($idnombre_integrante_ss));
+    $edad_ss = 0;
+    try {
+        $edad_ss = (new DateTime($pac_cref['fecha_nac']))->diff(new DateTime($C['fecha_registro']))->y;
+    } catch (Exception $e) { }
+    $ed_token = ed_token_crear('CREF', $idreferencia_hc_ss);
+    $token_contraref = '';
+    $panel_param = 'id=' . $idreferencia_hc_ss;   // el panel "Ver referencia" se abre por id (con control de acceso)
+} else {
 
 // El caso se identifica por el token de la URL (generado en valida_contrareferencia_hc.php),
 // no por las variables de sesión, que otra pestaña podría haber cambiado.
@@ -33,6 +61,30 @@ $idatencion_psafci_ss       = (int)$ctx_contraref['idatencion_psafci'];
 $idestablecimiento_salud_ss = (int)$ctx_contraref['idestablecimiento_salud'];
 $idnombre_integrante_ss     = (int)$ctx_contraref['idnombre_integrante'];
 $edad_ss                    = (int)$ctx_contraref['edad'];
+$panel_param = 't=' . rawurlencode($token_contraref);
+}   // fin modo creación
+
+/** Valor guardado (edición) o el valor por defecto (creación). */
+$cv = function ($campo, $defecto = '') use ($C) {
+    return ($C !== null && isset($C[$campo]) && $C[$campo] !== null) ? (string)$C[$campo] : $defecto;
+};
+// Diagnósticos de egreso guardados (edición): el buscador CIE-10 queda bloqueado con el elegido, igual que al elegirlo
+$cdx = function ($n, $que) use ($C) {
+    $d = ($C !== null && isset($C['diagnosticos'][$n])) ? $C['diagnosticos'][$n] : null;
+    if (!$d) {
+        return '';
+    }
+    $elegido = $d['id'] > 0 && $d['cie'] !== '';
+    if ($que === 'texto') {
+        return cr_h($d['texto']);
+    }
+    if ($que === 'id') {
+        return $elegido ? (string)(int)$d['id'] : '';
+    }
+    // atributos del buscador visible
+    return $elegido ? ' value="' . cr_h($d['patologia'] . ' - ' . $d['cie']) . '" readonly style="background-color: #eaecf4; color: #2e59d9; cursor: not-allowed;"'
+                    . ' title="Para borrar o cambiar este diagnóstico haga doble clic (o presione la tecla Borrar)"' : '';
+};
 
 $sql_ref =" SELECT idreferencia_hc, iddepartamento, idred_salud, idmunicipio, idestablecimiento_salud, idatencion_psafci, codigo, idnombre, ";
 $sql_ref.=" discapacidad, nombre_acompanante, idparentesco_acomp, celular_acompanante, tel_establecimiento, estuvo_internado, dias_internacion, ";
@@ -107,58 +159,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
     <!-- Custom styles for this page -->
     <link href="../vendor/datatables/dataTables.bootstrap4.min.css" rel="stylesheet">
     <link rel="stylesheet" href="../css/boton_mic.css">
-<style>
-        /* ================= ESTILOS MÓDULO MULTIMEDIA SAFCI ================= */
-        .dropzone-safci {
-            border: 2px dashed #36b9cc;
-            border-radius: 10px;
-            background-color: #f8f9fc;
-            padding: 20px 10px;
-            text-align: center;
-            transition: all 0.3s ease-in-out;
-            cursor: pointer;
-            position: relative;
-        }
-        .dropzone-safci:hover {
-            background-color: #eaecf4;
-            border-color: #2c9faf;
-        }
-        .dropzone-icon {
-            font-size: 2.5rem;
-            color: #b7b9cc;
-            margin-bottom: 5px;
-            transition: all 0.3s;
-        }
-        .dropzone-safci:hover .dropzone-icon {
-            color: #36b9cc;
-            transform: scale(1.1);
-        }
-        .preview-grid {
-            display: flex; flex-wrap: wrap; gap: 15px; margin-top: 15px;
-        }
-        .preview-item {
-            position: relative; width: 120px; height: 120px;
-            border-radius: 8px; overflow: hidden;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1); border: 1px solid #e3e6f0;
-        }
-        .preview-item img, .preview-item canvas {
-            width: 100%; height: 100%; object-fit: cover;
-        }
-        .preview-item .file-name {
-            position: absolute; bottom: 0; left: 0; right: 0;
-            background: rgba(0,0,0,0.7); color: white; font-size: 0.6rem;
-            padding: 3px; text-align: center; white-space: nowrap;
-            overflow: hidden; text-overflow: ellipsis;
-        }
-        .btn-remove {
-            position: absolute; top: 5px; right: 5px;
-            background-color: rgba(231, 74, 59, 0.9); color: white;
-            border: none; border-radius: 50%; width: 24px; height: 24px;
-            font-size: 12px; cursor: pointer; display: flex;
-            align-items: center; justify-content: center; transition: background 0.2s;
-        }
-        .btn-remove:hover { background-color: #e74a3b; transform: scale(1.1); }        /* =================================================================== */
-    </style>
+    <?php include_once(__DIR__ . "/../comun/inc_visor_adjunto.php"); echo va_recursos(); /* zona de adjuntos y visor: comun/visor_adjunto.css/js */ ?>
 </head>
 
 <body id="page-top">
@@ -191,17 +192,31 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                 <div class="card shadow mb-4">
                     <div class="card-header py-3">
                             <div class="text-center">                          
-                            <a href="../referencia_safci/admitidos_referencia.php"><h6 class="text-info"><- VOLVER</h6></a>
-                            <hr>  
+                            <a href="../referencia_safci/<?php echo $cref_edicion ? 'contrarreferencias_establecimiento.php' : 'admitidos_referencia.php'; ?>"><h6 class="text-info"><- VOLVER</h6></a>
+                            <hr>
                         <div class="text-center">
+                        <?php if ($cref_edicion) { ?>
+                        <h4 class="m-0 font-weight-bold text-warning"><i class="fas fa-pencil-alt"></i> EDITAR CONTRARREFERENCIA D7A</h4>
+                        <?php } else { ?>
                         <h4 class="m-0 font-weight-bold text-primary">FORMULARIO D7A - CONTRARREFERENCIA</h4>
+                        <?php } ?>
                         <h4 class="m-0 font-weight-bold text-primary"><?php echo cr_h($row_ref[6]); ?></h4>
                         </div>
                     </div>
                     <div class="card-body">
 
+                     <?php if ($cref_edicion) { ?>
+                     <div class="alert alert-warning">
+                        <strong>Está editando una contrarreferencia ya enviada.</strong> Puede corregirla mientras el establecimiento de origen no la haya admitido
+                        y solo dentro del mes en que se registró (<?php echo cr_h(date('d/m/Y', strtotime($regla['datos']['fecha_contra']))); ?>).
+                        El destino (establecimiento de origen) y el especialista que admitió no se cambian. Cada cambio queda en el historial con el motivo que escriba al final.
+                     </div>
+                     <form name="GUARDA_CONTRAREFERENCIA" action="guarda_edicion_contrarreferencia.php" method="post" enctype="multipart/form-data" class="needs-validation" novalidate>
+                        <input name="ed_token" type="hidden" value="<?php echo cr_h($ed_token);?>">
+                     <?php } else { ?>
                      <form name="GUARDA_CONTRAREFERENCIA" action="guarda_contrareferencia.php" method="post" enctype="multipart/form-data" class="needs-validation" novalidate> <!-- Modificado -->
                         <input name="token_contraref" type="hidden" value="<?php echo htmlspecialchars($token_contraref, ENT_QUOTES, 'UTF-8');?>">
+                     <?php } ?>
                         <div class="card shadow mb-4">
                             <div class="card-header py-3">
                                 <h6 class="m-0 font-weight-bold text-primary">DATOS DEL ESTABLECIMIENTO DE SALUD QUE CONTRARREFIERE</h6>
@@ -272,9 +287,9 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                         </div>
 
                         <div class="card shadow mb-4">
-                            <div class="card-header py-3">
-  
+                            <div class="card-header py-3 pd-encabezado">
                                 <h6 class="m-0 font-weight-bold text-primary">IDENTIFICACIÓN DEL PACIENTE</h6>
+                                <?php echo pd_botones($link, $row_ref[7], array("corte" => pd_corte_referencia($link, $row_ref[0]))); // Documentos del paciente (solo ver) ?>
                             </div>
                             <div class="card-body">
 
@@ -467,8 +482,8 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                     </div>
                                     <div class="col-sm-4">
                                     <h6 class="text-primary">TEL/CEL DEL ESTABLECIMIENTO QUE CONTRARREFIERE:</h6>
-                                        <input type="number" class="form-control" value=""             
-                                        name="tel_establecimiento_cref" required autofocus >                
+                                        <input type="number" class="form-control" value="<?php echo cr_h($cv('tel_establecimiento_cref')); ?>"
+                                        name="tel_establecimiento_cref" required autofocus >
                                         <div class="invalid-feedback" style="margin-top: 5px;">Debe indicar el teléfono de contacto.</div> </div>
                                 </div>                                
                             </div>                                
@@ -476,10 +491,23 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
 
                             <?php
                             $sql_se =" SELECT idsigno_vital_psafci, talla, peso, temperatura, frec_cardiaca, frec_respiratoria, presion_arterial, presion_arterial_d, saturacion, glascow, alergia, ";
-                            $sql_se.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$row_ref[7]' ORDER BY idsigno_vital_psafci DESC LIMIT 1 ";
+                            // Se proponen los signos de ESTA referencia (REF); registros antiguos sin vínculo: el último de la atención sin dueño
+                            $sql_se.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$row_ref[7]' ";
+                            if ((int)$row_ref[5] > 0) {
+                                $sql_se.=" AND idatencion_psafci='" . (int)$row_ref[5] . "' ";
+                            }
+                            $sql_se.=" AND ((idreferencia_hc='" . (int)$row_ref[0] . "' AND origen_ref='REF') OR idreferencia_hc IS NULL) ORDER BY (idreferencia_hc IS NOT NULL) DESC, idsigno_vital_psafci DESC LIMIT 1 ";
                             $result_se = mysqli_query($link,$sql_se);
                             $row_se = mysqli_fetch_array($result_se);
-                            ?> 
+                            if ($cref_edicion) {
+                                // Edición: los signos de alta guardados de ESTA contrarreferencia (mismos índices que la consulta de arriba)
+                                $sv_c = $C['signos'] ? $C['signos'] : array();
+                                $row_se = array('');
+                                foreach (array('talla', 'peso', 'temperatura', 'frec_cardiaca', 'frec_respiratoria', 'presion_arterial', 'presion_arterial_d', 'saturacion') as $c_sv) {
+                                    $row_se[] = isset($sv_c[$c_sv]) ? (string)$sv_c[$c_sv] : '';
+                                }
+                            }
+                            ?>
 
                         <div class="card shadow mb-4"> <!-- Modificado toda la seccion -->
                             <div class="card-header py-3">
@@ -491,7 +519,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">DÍAS DE INTERNACIÓN </br>[dias]:</h6>
                                         <input type="number" min="0" onkeydown="if(['e', 'E', '+', '-', '.', ','].includes(event.key)) event.preventDefault();" oninput="if(this.value < 0) { this.value = ''; this.classList.add('is-invalid'); } else { this.classList.remove('is-invalid'); }" class="form-control"
-                                            name="dias_internacion_ref" value="" required> <div class="invalid-feedback" style="margin-top: 5px;">Indique los días de internación.</div> 
+                                            name="dias_internacion_ref" value="<?php echo cr_h($cv('dias_internacion_ref')); ?>" required> <div class="invalid-feedback" style="margin-top: 5px;">Indique los días de internación.</div> 
                                     </div>  
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">TALLA </br>[Centímetros]:</h6>
@@ -803,50 +831,13 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
 
 <!-------------- ANTECDENTES OBSTETRICOS - END --------------->
 
-<!-------------- ARCHIVOS ADJUNTOS CONTRARREFERENCIA - BEGIN --------------->
-
-   <?php 
-                        $archivo_referencia_mostrar = "";
-                        $sql_adj_mostrar = "SELECT file_ref FROM referencia_hc WHERE idreferencia_hc = '$idreferencia_hc_ss'";
-                        $res_adj_mostrar = mysqli_query($link, $sql_adj_mostrar);
-                        if ($res_adj_mostrar && mysqli_num_rows($res_adj_mostrar) > 0) {
-                            $row_adj_mostrar = mysqli_fetch_assoc($res_adj_mostrar);
-                            $archivo_referencia_mostrar = basename((string)$row_adj_mostrar['file_ref']); // solo el nombre, nunca una ruta
-                        }
-
-                        // Verificamos que el archivo exista en la carpeta física
-                        if (!empty($archivo_referencia_mostrar) && file_exists("../files_ref/" . $archivo_referencia_mostrar)) { 
+<!-------------- ARCHIVOS ADJUNTOS DE LA REFERENCIA (lo que envió el establecimiento de origen) - BEGIN --------------->
+                        <?php
+                        // Tarjeta compartida (comun/inc_visor_adjunto.php): solo aparece si la referencia tiene adjunto
+                        $fila_adj_ref = cr_fila($link, "SELECT file_ref FROM referencia_hc WHERE idreferencia_hc = ?", 'i', array((int)$idreferencia_hc_ss));
+                        echo va_tarjeta($fila_adj_ref ? $fila_adj_ref['file_ref'] : '', 'REF');
                         ?>
-                            <div class="card border-left-success shadow h-100 py-2 mb-4 text-left">
-                                <div class="card-body">
-                                    <div class="row no-gutters align-items-center">
-                                        <div class="col mr-2">
-                                            <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
-                                                <i class="fas fa-paperclip"></i> ADJUNTOS DE LA REFERENCIA
-                                            </div>
-                                            <div class="h6 mb-0 font-weight-bold text-gray-800">
-                                                El personal de salud que realizó la referencia adjuntó documentos.
-                                            </div>
-                                        </div>
-                                        <div class="col-auto">
-                                            <button class="btn btn-sm btn-outline-success shadow-sm mr-2" type="button" data-toggle="collapse" data-target="#visorMostrar" aria-expanded="false" aria-controls="visorMostrar">
-                                                <i class="fas fa-eye"></i> VER / OCULTAR
-                                            </button>
-                                            <a href="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_referencia_mostrar); ?>" target="_blank" class="btn btn-sm btn-success shadow-sm">
-                                                <i class="fas fa-expand-arrows-alt"></i> PANTALLA COMPLETA
-                                            </a>
-                                        </div>
-                                    </div>
-                                    <div class="collapse mt-3" id="visorMostrar">
-                                        <div class="embed-responsive" style="height: 500px; border: 1px solid #d1d3e2; border-radius: 8px; overflow: hidden; background-color: #eaecf4;">
-                                            <iframe src="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_referencia_mostrar); ?>" style="width: 100%; height: 100%; border: none;" allowfullscreen></iframe>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        <?php } ?>
-
-<!-------------- ARCHIVOS ADJUNTOS CONTRARREFERENCIA - END --------------->
+<!-------------- ARCHIVOS ADJUNTOS DE LA REFERENCIA - END --------------->
 
                         <div class="card shadow mb-4">
                             <div class="card-header py-3">
@@ -856,47 +847,47 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                 
                                 <div class="form-group row">                               
                                     <div class="col-sm-6">
-                                    <textarea class="form-control" rows="3" name="diagnostico_egreso[0]" id="diagnostico_egreso_0" placeholder="Diagnóstico Específico si corresponde escriba o utilice el botón de dictado de voz"></textarea>
+                                    <textarea class="form-control" rows="3" name="diagnostico_egreso[0]" id="diagnostico_egreso_0" placeholder="Diagnóstico Específico si corresponde escriba o utilice el botón de dictado de voz"><?php echo $cdx(0, 'texto'); ?></textarea>
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('diagnostico_egreso_0')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>    
                                     </div>
                                     <div class="col-sm-6"> 
                                          <h6 class="m-0 font-weight-bold text-primary">CIE - 10</h6>
-                                        <input type="text" class="form-control buscador-cie-inteligente" placeholder="Buscar enfermedad (escriba aquí)..." data-target="idpatologia_0" autocomplete="off"> 
+                                        <input type="text" class="form-control buscador-cie-inteligente" placeholder="Buscar enfermedad (escriba aquí)..." data-target="idpatologia_0" autocomplete="off"<?php echo $cdx(0, 'buscador'); ?>> 
                                         <div class="lista-flotante-cie" style="display: none; position: absolute; background: white; border: 1px solid #ccc; z-index: 1000; width: 95%; max-height: 200px; overflow-y: auto; box-shadow: 0px 4px 6px rgba(0,0,0,0.1); border-radius: 4px;"></div> 
 
                                         <!-- ID del CIE-10 elegido en el buscador (lo que recibe guarda_contrareferencia.php) -->
-                                        <input type="hidden" name="idpatologia[0]" id="idpatologia_0" value="" required>
+                                        <input type="hidden" name="idpatologia[0]" id="idpatologia_0" value="<?php echo $cdx(0, 'id'); ?>" required>
                                         <div class="invalid-feedback" style="margin-top: 5px;">Debe seleccionar un diagnóstico CIE-10.</div>
                                     </div>
                                 </div>
 
                                 <div class="form-group row">                               
                                     <div class="col-sm-6">
-                                    <textarea class="form-control" rows="3" name="diagnostico_egreso[1]" id="diagnostico_egreso_1" placeholder="Diagnóstico Específico si corresponde escriba o utilice el botón de dictado de voz"></textarea> 
+                                    <textarea class="form-control" rows="3" name="diagnostico_egreso[1]" id="diagnostico_egreso_1" placeholder="Diagnóstico Específico si corresponde escriba o utilice el botón de dictado de voz"><?php echo $cdx(1, 'texto'); ?></textarea> 
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('diagnostico_egreso_1')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
                                     <div class="col-sm-6"> 
                                         <h6 class="m-0 font-weight-bold text-primary">CIE - 10</h6>
-                                        <input type="text" class="form-control buscador-cie-inteligente" placeholder="Buscar enfermedad (escriba aquí)..." data-target="idpatologia_1" autocomplete="off"> 
+                                        <input type="text" class="form-control buscador-cie-inteligente" placeholder="Buscar enfermedad (escriba aquí)..." data-target="idpatologia_1" autocomplete="off"<?php echo $cdx(1, 'buscador'); ?>> 
                                         <div class="lista-flotante-cie" style="display: none; position: absolute; background: white; border: 1px solid #ccc; z-index: 1000; width: 95%; max-height: 200px; overflow-y: auto; box-shadow: 0px 4px 6px rgba(0,0,0,0.1); border-radius: 4px;"></div> 
 
                                         <div class="invalid-feedback" style="margin-top: 5px;">Este diagnóstico tiene texto pero no tiene CIE-10. Seleccione un CIE-10 de la lista o borre el texto.</div>
-                                        <input type="hidden" name="idpatologia[1]" id="idpatologia_1" value="">
+                                        <input type="hidden" name="idpatologia[1]" id="idpatologia_1" value="<?php echo $cdx(1, 'id'); ?>">
                                     </div>
                                 </div>
 
                                 <div class="form-group row">                               
                                     <div class="col-sm-6">
-                                    <textarea class="form-control" rows="3" name="diagnostico_egreso[2]" id="diagnostico_egreso_2" placeholder="Diagnóstico Específico si corresponde escriba o utilice el botón de dictado de voz"></textarea> 
+                                    <textarea class="form-control" rows="3" name="diagnostico_egreso[2]" id="diagnostico_egreso_2" placeholder="Diagnóstico Específico si corresponde escriba o utilice el botón de dictado de voz"><?php echo $cdx(2, 'texto'); ?></textarea> 
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('diagnostico_egreso_2')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>      
                                     </div>
                                     <div class="col-sm-6"> 
                                         <h6 class="m-0 font-weight-bold text-primary">CIE - 10</h6>
-                                        <input type="text" class="form-control buscador-cie-inteligente" placeholder="Buscar enfermedad (escriba aquí)..." data-target="idpatologia_2" autocomplete="off"> 
+                                        <input type="text" class="form-control buscador-cie-inteligente" placeholder="Buscar enfermedad (escriba aquí)..." data-target="idpatologia_2" autocomplete="off"<?php echo $cdx(2, 'buscador'); ?>> 
                                         <div class="lista-flotante-cie" style="display: none; position: absolute; background: white; border: 1px solid #ccc; z-index: 1000; width: 95%; max-height: 200px; overflow-y: auto; box-shadow: 0px 4px 6px rgba(0,0,0,0.1); border-radius: 4px;"></div> 
 
                                         <div class="invalid-feedback" style="margin-top: 5px;">Este diagnóstico tiene texto pero no tiene CIE-10. Seleccione un CIE-10 de la lista o borre el texto.</div>
-                                        <input type="hidden" name="idpatologia[2]" id="idpatologia_2" value="">
+                                        <input type="hidden" name="idpatologia[2]" id="idpatologia_2" value="<?php echo $cdx(2, 'id'); ?>">
                                     </div>
                                 </div>
 
@@ -910,7 +901,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             <div class="card-body">
                                 <div class="form-group row">                               
                                     <div class="col-sm-12"> <!-- Modificado la seccion-->
-                                    <textarea class="form-control" rows="3" name="evolucion_complicacion" id="evolucion_complicacion" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="evolucion_complicacion" id="evolucion_complicacion" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($cv('evolucion_complicacion')); ?></textarea>
                                     <div class="invalid-feedback" style="margin-top: 5px;">Debe escribir la evolución y/o complicaciones.</div> <button type="button" class="btn-mic" onclick="iniciarDictado('evolucion_complicacion')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>      
                                     </div>
                                 </div>
@@ -924,7 +915,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             <div class="card-body">
                                 <div class="form-group row">  <!-- Modificado la seccion-->                             
                                     <div class="col-sm-12">
-                                    <textarea class="form-control" rows="3" name="examenes_complementarios_egreso" id="examenes_complementarios_egreso" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="examenes_complementarios_egreso" id="examenes_complementarios_egreso" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($cv('examenes_complementarios_egreso')); ?></textarea>
                                     <div class="invalid-feedback" style="margin-top: 5px;">Debe especificar los exámenes complementarios.</div> <button type="button" class="btn-mic" onclick="iniciarDictado('examenes_complementarios_egreso')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
                                 </div>
@@ -938,7 +929,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             <div class="card-body">
                                 <div class="form-group row"> <!-- Modificado la seccion-->                              
                                     <div class="col-sm-12">
-                                    <textarea class="form-control" rows="3" name="otros_examenes" id="otros_examenes" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="otros_examenes" id="otros_examenes" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($cv('otros_examenes')); ?></textarea>
                                     <div class="invalid-feedback" style="margin-top: 5px;">Debe especificar si hay otros exámenes o interconsultas.</div> <button type="button" class="btn-mic" onclick="iniciarDictado('otros_examenes')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
                                 </div>
@@ -952,7 +943,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             <div class="card-body">
                                 <div class="form-group row">                               
                                     <div class="col-sm-12">
-                                    <textarea class="form-control" rows="3" name="tratamientos_realizados" id="tratamientos_realizados" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea> <!-- Modificado, asegurando que tiene required -->
+                                    <textarea class="form-control" rows="3" name="tratamientos_realizados" id="tratamientos_realizados" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($cv('tratamientos_realizados')); ?></textarea> <!-- Modificado, asegurando que tiene required -->
                                     <div class="invalid-feedback" style="margin-top: 5px;">Debe detallar los tratamientos realizados. Este campo es obligatorio.</div> <!-- Modificado, alerta agregada -->
                                     <button type="button" class="btn-mic" onclick="iniciarDictado('tratamientos_realizados')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
@@ -967,7 +958,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             <div class="card-body">
                                 <div class="form-group row"> <!-- Modificado la seccion-->                              
                                     <div class="col-sm-12">
-                                    <textarea class="form-control" rows="3" name="recomendaciones_paciente" id="recomendaciones_paciente" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="recomendaciones_paciente" id="recomendaciones_paciente" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($cv('recomendaciones_paciente')); ?></textarea>
                                     <div class="invalid-feedback" style="margin-top: 5px;">Debe escribir las recomendaciones para el paciente.</div> <button type="button" class="btn-mic" onclick="iniciarDictado('recomendaciones_paciente')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
                                 </div>
@@ -981,7 +972,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             <div class="card-body">
                                 <div class="form-group row"> <!-- Modificado la seccion-->                              
                                     <div class="col-sm-12">
-                                    <textarea class="form-control" rows="3" name="otros_anexos" id="otros_anexos" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="otros_anexos" id="otros_anexos" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($cv('otros_anexos')); ?></textarea>
                                     <div class="invalid-feedback" style="margin-top: 5px;">Debe indicar si hay otros anexos o estudios pendientes.</div> <button type="button" class="btn-mic" onclick="iniciarDictado('otros_anexos')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
                                 </div>
@@ -995,7 +986,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             <div class="card-body">
                                 <div class="form-group row">  <!-- Modificado la seccion-->                             
                                     <div class="col-sm-12">
-                                    <textarea class="form-control" rows="3" name="observaciones_recomendaciones" id="observaciones_recomendaciones" placeholder="Escriba o utilice el botón de dictado por voz" required></textarea>
+                                    <textarea class="form-control" rows="3" name="observaciones_recomendaciones" id="observaciones_recomendaciones" placeholder="Escriba o utilice el botón de dictado por voz" required><?php echo cr_h($cv('observaciones_recomendaciones')); ?></textarea>
                                     <div class="invalid-feedback" style="margin-top: 5px;">Debe escribir las observaciones o recomendaciones.</div> <button type="button" class="btn-mic" onclick="iniciarDictado('observaciones_recomendaciones')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>   
                                     </div>
                                 </div>
@@ -1048,13 +1039,13 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                     </div> 
                                     <div class="col-sm-3">  
                                         <h6 class="text-primary">SE CONTACTO AL ESTABLECIMIENTO:</h6>
-                                            SI <input type="radio" name="contacto_eess_cref" value="SI" >  
-                                            NO <input type="radio" name="contacto_eess_cref" value="NO" checked>  
+                                            SI <input type="radio" name="contacto_eess_cref" value="SI"<?php echo $cv('contacto_eess_cref') === 'SI' ? ' checked' : ''; ?> >
+                                            NO <input type="radio" name="contacto_eess_cref" value="NO"<?php echo $cv('contacto_eess_cref') === 'SI' ? '' : ' checked'; ?>>
                                     </div> 
                                     <div class="col-sm-3"></br>  
                                         <h6 class="text-primary">POR TELESALUD:</h6>
                                         <!-- Siempre envía SI al marcarse; viene marcada de entrada solo si el motivo de referencia es 5 (POR TELESALUD). Sin marcar = NO. -->
-                                        <input type="checkbox" id="check-telesalud" name="por_telesalud" value="SI" <?php if ($row_ref[21]=='5') { echo 'checked'; } ?>>
+                                        <input type="checkbox" id="check-telesalud" name="por_telesalud" value="SI" <?php if ($cref_edicion ? $cv('por_telesalud') === 'SI' : $row_ref[21]=='5') { echo 'checked'; } ?>>
                                     </div>   
                                 </div> 
 
@@ -1073,7 +1064,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                             mysqli_field_seek($result_tm,0);
                                             while ($field_tm = mysqli_fetch_field($result_tm)){
                                             } do {
-                                            echo "<option value=".$row_tm[0].">".$row_tm[1]."</option>";
+                                            echo "<option value=".$row_tm[0].(($cref_edicion && $cv('idtiempo_ts') === (string)$row_tm[0]) ? ' selected' : '').">".$row_tm[1]."</option>";
                                             $numero_tm=$numero_tm+1;
                                             } while ($row_tm = mysqli_fetch_array($result_tm));
                                             } else { }
@@ -1086,10 +1077,10 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                         <h6 class="text-primary" id="titulo-atencion-sitio">ATENCIÓN EN SITIO:</h6>
                                         <label for="sitio_si" style="cursor: help; margin-bottom: 0; font-size: inherit; font-weight: inherit; display: inline;" data-toggle="tooltip" data-placement="right"
                                                title="Marque SI cuando el especialista indica que el paciente continúe su tratamiento en su establecimiento de origen (resuelto a distancia, sin traslado).">
-                                        SI <input type="radio" name="atencion_sitio" id="sitio_si" value="SI" disabled></label> <br>
+                                        SI <input type="radio" name="atencion_sitio" id="sitio_si" value="SI"<?php echo $cv('atencion_sitio') === 'SI' ? ' checked' : ''; ?> disabled></label> <br>
                                         <label for="sitio_no" style="cursor: help; margin-bottom: 0; font-size: inherit; font-weight: inherit; display: inline;" data-toggle="tooltip" data-placement="right"
                                                title="Marque NO cuando el especialista indica la referencia física del paciente (traslado presencial al establecimiento receptor).">
-                                        NO <input type="radio" name="atencion_sitio" id="sitio_no" value="NO" checked disabled></label>
+                                        NO <input type="radio" name="atencion_sitio" id="sitio_no" value="NO"<?php echo $cv('atencion_sitio') === 'SI' ? '' : ' checked'; ?> disabled></label>
                                     </div>
 
                                     <div class="col-sm-4">
@@ -1101,7 +1092,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                             // El ID 1 (NINGUNO) es el valor que se guarda cuando NO es por Telesalud, por eso no se ofrece aquí.
                                             $result_tt = mysqli_query($link, "SELECT idtipo_teleinterconsulta, tipo_teleinterconsulta FROM tipo_teleinterconsulta WHERE idtipo_teleinterconsulta <> 1 ORDER BY idtipo_teleinterconsulta");
                                             while ($result_tt && $row_tt = mysqli_fetch_array($result_tt)) {
-                                                echo '<option value="'.(int)$row_tt[0].'">'.htmlspecialchars($row_tt[1], ENT_QUOTES, 'UTF-8').'</option>';
+                                                echo '<option value="'.(int)$row_tt[0].'"'.(($cref_edicion && $cv('idtipo_teleinterconsulta') === (string)$row_tt[0]) ? ' selected' : '').'>'.htmlspecialchars($row_tt[1], ENT_QUOTES, 'UTF-8').'</option>';
                                             }
                                             ?>
                                         </select>
@@ -1112,13 +1103,13 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                 <div class="form-group row"> <!-- Modificado toda la seccion-->  
                                     <div class="col-sm-6">  
                                         <h6 class="text-primary">CONTACTO DEL ESTABLECIMIENTO DE SALUD QUE RECIBE LA CONTRARREFERENCIA:</h6>  <!-- Modificado, se corrige recibe-->
-                                        <input type="text" class="form-control" value=""             
-                                        name="contacto_contraref" required > 
+                                        <input type="text" class="form-control" value="<?php echo cr_h($cv('contacto_contraref')); ?>"
+                                        name="contacto_contraref" required >
                                         <div class="invalid-feedback" style="margin-top: 5px;">Debe indicar el contacto del establecimiento.</div> </div> 
                                     <div class="col-sm-6"> </br> 
                                         <h6 class="text-primary">NOMBRE DEL ACOMPAÑANTE, FAMILIAR Y OTROS :</h6>
-                                        <input type="text" class="form-control" value=""             
-                                        name="nombre_acompanante_cref" required > 
+                                        <input type="text" class="form-control" value="<?php echo cr_h($cv('nombre_acompanante_cref')); ?>"
+                                        name="nombre_acompanante_cref" required >
                                         <div class="invalid-feedback" style="margin-top: 5px;">Debe indicar el nombre del acompañante.</div> </div> 
                                 </div> 
 
@@ -1128,38 +1119,77 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
 
                         <div class="card shadow mb-4">
                             <div class="card-header py-3 d-flex flex-row align-items-center justify-content-between">
-                                <h6 class="m-0 font-weight-bold text-info"><i class="fas fa-paperclip"></i> EVIDENCIA CLÍNICA Y ARCHIVOS ADJUNTOS (OPCIONAL)</h6>
-                                <button type="button" id="btn-previsualizar-pdf" class="btn btn-sm btn-outline-info shadow-sm" data-toggle="collapse" data-target="#visorColapsableFormContra" aria-expanded="false" aria-controls="visorColapsableFormContra" style="display: none;">
-                                    <i class="fas fa-eye"></i> VER / OCULTAR PDF
-                                </button>
+                                <h6 class="m-0 font-weight-bold text-info"><i class="fas fa-paperclip"></i> EVIDENCIA CLÍNICA Y ARCHIVOS ADJUNTOS</h6>
+                                <span class="small text-gray-600" data-va-contador="subida_contra">Opcional</span>
                             </div>
                             <div class="card-body">
                                 <div class="form-group row">                               
                                     <div class="col-sm-12">
-                                        <h6 class="text-info mb-3">ARRASTRE O SELECCIONE EPICRISIS, EXÁMENES DE LABORATORIO O RECETAS PARA EL MÉDICO DE ORIGEN:</h6>
-                                        
-                                        <div id="dropzone_contra" class="dropzone-safci" onclick="document.getElementById('input_archivos_contra').click()">
-                                            <i class="fas fa-cloud-upload-alt dropzone-icon"></i>
-                                            <h6 class="font-weight-bold text-secondary mb-1">Arrastre sus archivos aquí</h6>
-                                            <p class="text-muted small mb-0">o haga clic para examinar el dispositivo</p>
-                                            <p class="text-xs text-info mt-1 font-weight-bold mb-0">Formatos permitidos: JPG, JPEG, PNG, PDF &middot; Tamaño máximo total: <?php echo cr_limite_adjunto_mb(); ?> MB</p>
-                                            <input type="file" id="input_archivos_contra" multiple accept="image/jpeg, image/png, application/pdf" style="display: none;">
-                                        </div>
-
-                                        <div id="preview-gallery-contra" class="preview-grid"></div>
-
-                                        <input type="file" id="pdf_final_oculto_contra" name="archivo_contrareferencia_pdf" style="display: none;">
-                                        
-                                        <div class="collapse mt-4" id="visorColapsableFormContra">
-                                            <div class="embed-responsive" style="height: 500px; border: 1px solid #d1d3e2; border-radius: 8px; overflow: hidden; background-color: #eaecf4;">
-                                                <iframe id="visor_pdf_final_contra" src="" style="width: 100%; height: 100%; border: none;" allowfullscreen></iframe>
+                                        <?php if ($cref_edicion) {
+                                            // Edición: el adjunto actual se mantiene salvo que se elija reemplazarlo o quitarlo (el PDF anterior nunca se borra del servidor)
+                                            $adj_actual = basename(trim($cv('file_contra_ref')));
+                                            $adj_existe = $adj_actual !== '' && file_exists(dirname(__DIR__) . "/files_ref/" . $adj_actual); ?>
+                                        <div class="border rounded p-3 mb-3 bg-light" id="opciones-adjunto">
+                                            <?php if ($adj_existe) { ?>
+                                            <?php echo va_tarjeta($adj_actual, 'CREF', array('titulo' => 'ADJUNTO ACTUAL', 'texto' => 'Es el que se envió con la contrarreferencia.', 'compacta' => true)); ?>
+                                            <?php } else { ?>
+                                            <h6 class="text-info mb-2">ADJUNTO ACTUAL:</h6>
+                                            <p class="mb-2 text-gray-600">La contrarreferencia no tiene adjunto.</p>
+                                            <?php } ?>
+                                            <h6 class="text-info mt-2 mb-1">¿QUÉ HACER CON EL ADJUNTO?</h6>
+                                            <div class="custom-control custom-radio">
+                                                <input type="radio" id="adj_mantener" name="accion_adjunto" value="mantener" class="custom-control-input" checked>
+                                                <label class="custom-control-label" for="adj_mantener"><?php echo $adj_existe ? 'Mantener el actual' : 'Sin adjunto'; ?></label>
                                             </div>
+                                            <div class="custom-control custom-radio">
+                                                <input type="radio" id="adj_reemplazar" name="accion_adjunto" value="reemplazar" class="custom-control-input">
+                                                <label class="custom-control-label" for="adj_reemplazar"><?php echo $adj_existe ? 'Reemplazar por otros archivos' : 'Agregar archivos'; ?></label>
+                                            </div>
+                                            <?php if ($adj_existe) { ?>
+                                            <div class="custom-control custom-radio">
+                                                <input type="radio" id="adj_quitar" name="accion_adjunto" value="quitar" class="custom-control-input">
+                                                <label class="custom-control-label" for="adj_quitar">Quitar el adjunto</label>
+                                            </div>
+                                            <?php } ?>
                                         </div>
+                                        <div id="zona-adjunto-nuevo" style="display: none;">
+                                        <?php } ?>
+                                        <?php
+                                        // Zona para adjuntar: pieza compartida (comun/inc_visor_adjunto.php), mismos id que usa el JavaScript de abajo
+                                        echo va_subida(array(
+                                            'raiz' => 'subida_contra', 'color' => 'cref',
+                                            'id_dropzone' => 'dropzone_contra', 'id_input' => 'input_archivos_contra', 'id_galeria' => 'preview-gallery-contra',
+                                            'id_oculto' => 'pdf_final_oculto_contra', 'name_oculto' => 'archivo_contrareferencia_pdf', 'id_iframe' => 'visor_pdf_final_contra',
+                                            't1' => 'Arrastre aquí los documentos para el establecimiento de origen',
+                                            't2' => 'Epicrisis, laboratorios, informes de estudios, recetas, etc. · o use el botón · se unen en un solo PDF',
+                                            'limite_mb' => cr_limite_adjunto_mb(),
+                                            'texto_listo' => 'Así lo verá el establecimiento de origen.',
+                                            'nombre_pdf' => 'nueva_contrarreferencia',
+                                        ));
+                                        ?>
+                                        <?php if ($cref_edicion) { ?></div><?php } ?>
                                     </div>
                                 </div>
                             </div>
                         </div>
-                          
+
+                        <?php if ($cref_edicion) { ?>
+                        <div class="card shadow mb-4 border-left-warning">
+                            <div class="card-header py-3">
+                                <h6 class="m-0 font-weight-bold text-warning"><i class="fas fa-pencil-alt"></i> MOTIVO DE LA EDICIÓN</h6>
+                            </div>
+                            <div class="card-body">
+                                <div class="form-group row mb-0">
+                                    <div class="col-sm-12">
+                                        <textarea class="form-control" rows="2" name="motivo_edicion" id="motivo_edicion" maxlength="255" required
+                                                  placeholder="¿Por qué se corrige esta contrarreferencia? Ej.: se corrige el diagnóstico de egreso..."></textarea>
+                                        <div class="invalid-feedback">Escriba el motivo de la edición (queda en el historial).</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <?php } ?>
+
                     </div>
 
                             <!-- Botón de registro: en su lugar normal; pasa a flotar (mismo tamaño) solo después de
@@ -1170,9 +1200,15 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             </style>
                             <div id="espacio-barra-registrar" style="height: 70px; display: none;"></div>
                             <div id="barra-registrar" class="text-center mb-3">
-                                <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#examplemodal_f">
-                                REGISTRAR CONTRARREFERENCIA
+                                <button type="button" class="btn <?php echo $cref_edicion ? 'btn-warning' : 'btn-primary'; ?>" data-toggle="modal" data-target="#examplemodal_f">
+                                <?php echo $cref_edicion ? 'GUARDAR CAMBIOS' : 'REGISTRAR CONTRARREFERENCIA'; ?>
                                 </button>
+                                <?php if ($cref_edicion) { // Edición: CANCELAR vuelve a la lista sin guardar nada ?>
+                                <button type="button" class="btn btn-secondary ml-2"
+                                        onclick="if (confirm('¿Cancelar la edición? No se guardará ningún cambio.')) { window.location.href = 'contrarreferencias_establecimiento.php'; }">
+                                CANCELAR
+                                </button>
+                                <?php } ?>
                             </div>
 
                             <!-- modal de confirmacion de envio de datos-->
@@ -1180,20 +1216,25 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                                     <div class="modal-dialog" role="document">
                                         <div class="modal-content">
                                             <div class="modal-header">
-                                            <h5 class="modal-title" id="examplemodal_fLabel">REGISTRAR CONTRARREFERENCIA</h5>
+                                            <h5 class="modal-title" id="examplemodal_fLabel"><?php echo $cref_edicion ? 'GUARDAR CAMBIOS' : 'REGISTRAR CONTRARREFERENCIA'; ?></h5>
                                             <button type="button" class="close" data-dismiss="modal" aria-label="Close">
                                             <span aria-hidden="true">&times;</span>
                                             </button>
                                             </div>
                                             <div class="modal-body">
                                                 
+                                                <?php if ($cref_edicion) { ?>
+                                                ¿Está seguro de guardar los cambios de la contrarreferencia?
+                                                Solo se registrarán los datos que modificó, con el motivo que escribió.
+                                                <?php } else { ?>
                                                 Esta seguro de Registrar la CONTRARREFERENCIA?
                                                 posteriormente no se podran realizar cambios.
+                                                <?php } ?>
 
                                             </div>
                                             <div class="modal-footer">
                                             <button type="button" class="btn btn-secondary" data-dismiss="modal">CANCELAR</button>
-                                            <button type="button" id="btn-confirmar-registro" class="btn btn-primary pull-center">CONFIRMAR REGISTRO</button>
+                                            <button type="button" id="btn-confirmar-registro" class="btn btn-primary pull-center"><?php echo $cref_edicion ? 'CONFIRMAR CAMBIOS' : 'CONFIRMAR REGISTRO'; ?></button>
                                             </div>
                                         </div>
                                     </div>
@@ -1501,6 +1542,16 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                             }
                         });
 
+                        // EDICIÓN: si eligió reemplazar o agregar adjuntos, debe haber archivos
+                        var accionAdj = form.querySelector('input[name="accion_adjunto"]:checked');
+                        var pdfElegido = document.getElementById('pdf_final_oculto_contra');
+                        if (!hayErrores && accionAdj && accionAdj.value === 'reemplazar' && window.estadoAdjuntosContra !== 'procesando'
+                            && !(pdfElegido && pdfElegido.files && pdfElegido.files.length > 0)) {
+                            hayErrores = true;
+                            alert('Eligió reemplazar o agregar adjuntos, pero no agregó ningún archivo. Agregue los archivos o elija "Mantener".');
+                            if (!primerInvalido) primerInvalido = document.getElementById('dropzone_contra');
+                        }
+
                         // ADJUNTOS: esperar a que terminen de prepararse / no enviar si fallaron
                         if (!hayErrores && window.estadoAdjuntosContra === 'procesando') {
                             hayErrores = true;
@@ -1580,8 +1631,7 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                 const inputArchivos = document.getElementById('input_archivos_contra');
                 const previewGallery = document.getElementById('preview-gallery-contra');
                 const inputOcultoPDF = document.getElementById('pdf_final_oculto_contra');
-                const visorPdf = document.getElementById('visor_pdf_final_contra');
-                const btnPrevisualizar = document.getElementById('btn-previsualizar-pdf');
+                const zonaSubida = VisorAdjunto.subida('subida_contra');   // miniaturas, peso usado y tarjeta "PDF listo" (comun/visor_adjunto.js)
                 
                 let archivosAdjuntos = [];
 
@@ -1596,15 +1646,13 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                 // Efectos visuales de la caja Drag & Drop
                 ['dragenter', 'dragover'].forEach(eventName => {
                     dropzone.addEventListener(eventName, () => {
-                        dropzone.style.backgroundColor = '#eaecf4';
-                        dropzone.style.borderColor = '#36b9cc';
+                        dropzone.classList.add('dragover');
                     }, false);
                 });
 
                 ['dragleave', 'drop'].forEach(eventName => {
                     dropzone.addEventListener(eventName, () => {
-                        dropzone.style.backgroundColor = '#f8f9fc';
-                        dropzone.style.borderColor = '#36b9cc';
+                        dropzone.classList.remove('dragover');
                     }, false);
                 });
 
@@ -1711,50 +1759,16 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                     previewGallery.innerHTML = '';
 
                     if (archivosAdjuntos.length === 0) {
-                        btnPrevisualizar.style.display = 'none';
-                        $('#visorColapsableFormContra').collapse('hide');
-                        visorPdf.src = '';
+                        zonaSubida.vacio();
                         inputOcultoPDF.files = (new DataTransfer()).files;
                         window.estadoAdjuntosContra = 'listo';
                         return;
                     }
                     window.estadoAdjuntosContra = 'procesando';
 
-                    // Renderizar miniaturas en HTML
-                    archivosAdjuntos.forEach((adj, index) => {
-                        const file = adj.file;
-                        const divItem = document.createElement('div');
-                        divItem.className = 'preview-item';
-                        
-                        const btnClose = document.createElement('button');
-                        btnClose.className = 'btn-remove';
-                        btnClose.innerHTML = '<i class="fas fa-times"></i>';
-                        btnClose.onclick = (e) => { e.stopPropagation(); eliminarArchivo(index); };
-                        
-                        const spanName = document.createElement('div');
-                        spanName.className = 'file-name';
-                        spanName.textContent = file.name;
-
-                        if (adj.tipo === 'png' || adj.tipo === 'jpg') {
-                            const img = document.createElement('img');
-                            img.src = URL.createObjectURL(file);
-                            divItem.appendChild(img);
-                        } else if (adj.tipo === 'pdf') {
-                            const iconPdf = document.createElement('div');
-                            iconPdf.style.display = 'flex'; iconPdf.style.alignItems = 'center';
-                            iconPdf.style.justifyContent = 'center'; iconPdf.style.height = '100%';
-                            iconPdf.style.backgroundColor = '#eaecf4'; iconPdf.style.color = '#e74a3b';
-                            iconPdf.innerHTML = '<i class="fas fa-file-pdf fa-3x"></i>';
-                            divItem.appendChild(iconPdf);
-                        }
-                        
-                        divItem.appendChild(btnClose);
-                        divItem.appendChild(spanName);
-                        previewGallery.appendChild(divItem);
-                    });
-
-                    // Activar el botón de colapso
-                    btnPrevisualizar.style.display = 'inline-block';
+                    // Miniaturas (con número de orden, nombre, peso y botón rojo para quitar)
+                    zonaSubida.miniaturas(archivosAdjuntos, eliminarArchivo);
+                    zonaSubida.procesando();
 
                     // ========== CONSOLIDACIÓN EN RAM CON PDF-LIB ==========
                     try {
@@ -1791,8 +1805,8 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                         if (miGeneracion !== generacionPDF) return; // llegó un cambio más reciente
                         const blob = new Blob([pdfBytes], { type: 'application/pdf' });
 
-                        // Cargar en el Iframe para la vista previa
-                        visorPdf.src = URL.createObjectURL(blob);
+                        // Tarjeta "PDF listo" con VER / ABRIR EN VENTANA y el peso usado
+                        zonaSubida.listo(blob, pdfDoc.getPageCount(), <?php echo (int)cr_limite_adjunto(); ?>);
 
                         // Inyectarlo en el input para que lo envíe el FORM
                         const fileFinal = new File([blob], "Adjuntos_Contrarreferencia.pdf", { type: "application/pdf" });
@@ -1813,10 +1827,101 @@ $txt_genero = $txt_genero ? $txt_genero['genero'] : '';
                         console.error("Error al generar PDF de contrarreferencia:", error);
                         inputOcultoPDF.files = (new DataTransfer()).files; // no enviar un PDF a medias
                         window.estadoAdjuntosContra = 'error';
+                        zonaSubida.error();
                         alert('No se pudieron preparar los archivos adjuntos. Quite el último archivo agregado e intente nuevamente.');
                     }
                 }
             });
         </script>
+
+<!-- ============ PANEL "VER REFERENCIA": resumen de lo que se llenó en la referencia, al lado del formulario ============ -->
+<?php include_once(__DIR__ . "/inc_resumen_referencia.php"); echo resumen_referencia_css(); ?>
+<style>
+    #rr-abrir { position: fixed; right: 20px; bottom: 76px; z-index: 1040; border-radius: 2rem; padding: .55rem 1rem;
+                box-shadow: 0 .15rem 1rem rgba(58,59,69,.25); }
+    #rr-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 44vw; max-width: 760px; min-width: 360px; z-index: 1045;
+                background: #fff; border-left: 1px solid #e3e6f0; box-shadow: -.25rem 0 1.5rem rgba(58,59,69,.15);
+                display: none; flex-direction: column; }
+    #rr-panel .rr-panel-cab { display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+                padding: .75rem 1rem; border-bottom: 1px solid #e3e6f0; background: #f8f9fc; }
+    #rr-panel .rr-panel-cab h6 { margin: 0; font-weight: 700; color: #4e73df; }
+    #rr-panel .rr-panel-cuerpo { overflow-y: auto; padding: 1rem; flex: 1; }
+    body.rr-panel-abierto #rr-panel { display: flex; }
+    body.rr-panel-abierto #rr-abrir { display: none; }
+    @media (min-width: 1200px) {
+        body.rr-panel-abierto #wrapper { margin-right: min(44vw, 760px); }
+        body.rr-panel-abierto #btn-subir-inicio { right: calc(min(44vw, 760px) + 20px); }
+    }
+    @media (max-width: 1199.98px) {
+        #rr-panel { width: 100%; max-width: none; min-width: 0; }
+    }
+    @media print { #rr-abrir, #rr-panel { display: none !important; } }
+</style>
+<button type="button" id="rr-abrir" class="btn btn-info" title="Ver lo que se registró en la referencia, al lado del formulario">
+    <i class="fas fa-file-medical"></i> Ver referencia
+</button>
+<aside id="rr-panel" aria-label="Referencia" aria-hidden="true">
+    <div class="rr-panel-cab">
+        <h6><i class="fas fa-file-medical"></i> REFERENCIA</h6>
+        <div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="rr-ver-completa" title="Abrir la referencia en una ventana aparte">
+                <i class="fas fa-external-link-alt"></i></button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="rr-cerrar" title="Cerrar"><i class="fas fa-times"></i></button>
+        </div>
+    </div>
+    <div class="rr-panel-cuerpo" id="rr-panel-cuerpo"><div class="rr-vacio">Cargando…</div></div>
+</aside>
+<script>
+(function () {
+    var cargado = false;
+    var panel = document.getElementById('rr-panel');
+    var cuerpo = document.getElementById('rr-panel-cuerpo');
+    function abrir() {
+        document.body.classList.add('rr-panel-abierto');
+        panel.setAttribute('aria-hidden', 'false');
+        if (cargado) { return; }
+        cargado = true;
+        fetch('resumen_referencia.php?frag=1&<?php echo $panel_param; ?>', { credentials: 'same-origin' })
+            .then(function (r) { return r.text(); })
+            .then(function (html) { cuerpo.innerHTML = html; })
+            .catch(function () { cargado = false; cuerpo.innerHTML = '<div class="rr-vacio">No se pudo cargar la referencia. Vuelva a intentarlo.</div>'; });
+    }
+    function cerrar() {
+        document.body.classList.remove('rr-panel-abierto');
+        panel.setAttribute('aria-hidden', 'true');
+    }
+    document.getElementById('rr-abrir').addEventListener('click', abrir);
+    document.getElementById('rr-cerrar').addEventListener('click', cerrar);
+    document.addEventListener('keydown', function (e) {
+        // Con el modal abierto, Escape cierra solo el modal
+        if (e.key === 'Escape' && document.body.classList.contains('rr-panel-abierto') && !document.body.classList.contains('modal-open')) { cerrar(); }
+    });
+
+
+    // La misma referencia (solo lo llenado) en una ventana suelta, aparte del navegador
+    document.getElementById('rr-ver-completa').addEventListener('click', function () {
+        var ancho = Math.min(1100, screen.availWidth - 80), alto = screen.availHeight - 80;
+        var v = window.open('resumen_referencia.php?<?php echo $panel_param; ?>', 'referencia_<?php echo (int)$idreferencia_hc_ss; ?>',
+            'popup=yes,width=' + ancho + ',height=' + alto + ',left=40,top=20,scrollbars=yes,resizable=yes');
+        if (v) { v.focus(); }
+    });
+})();
+</script>
+
+<?php if ($cref_edicion) { ?>
+<script>
+    // MODO EDICIÓN: la zona de archivos se muestra solo si se elige reemplazar o agregar el adjunto
+    (function () {
+        var zona = document.getElementById('zona-adjunto-nuevo');
+        function zonaAdjunto() {
+            var a = document.querySelector('input[name="accion_adjunto"]:checked');
+            if (zona) zona.style.display = (a && a.value === 'reemplazar') ? 'block' : 'none';
+        }
+        document.querySelectorAll('input[name="accion_adjunto"]').forEach(function (r) { r.addEventListener('change', zonaAdjunto); });
+        zonaAdjunto();
+    })();
+</script>
+<?php } ?>
+<?php include(__DIR__ . "/../comun/boton_subir.php"); ?>
 </body>
 </html>
