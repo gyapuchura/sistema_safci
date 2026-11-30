@@ -1,6 +1,7 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
 <?php include("../comun/inc_persona.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	= date("Ymd");
@@ -114,7 +115,8 @@ $personas   = per_personas_contexto($link, $ctx);
             $botones = '<button type="button" class="btn btn-info btn-icon-split" data-toggle="modal" data-target="#modalCorregir' . (int)$p['idnombre'] . '">'
                      . '<span class="icon text-white-50"><i class="fas fa-user-edit"></i></span>'
                      . '<span class="text">MODIFICAR DATOS PERSONALES</span></button>';
-            echo per_tarjeta_persona($p, array('color' => 'info', 'ultima_atencion' => false, 'botones' => $botones));
+            echo per_tarjeta_persona($p, array('color' => 'info', 'ultima_atencion' => false, 'botones' => $botones,
+                                                'documentos' => pd_botones($link, $p['idnombre'], array('editar' => true))));   // ver y anexar/actualizar
             echo per_modal_correccion($link, $p, $token, 'info');
         }
     } else { ?>

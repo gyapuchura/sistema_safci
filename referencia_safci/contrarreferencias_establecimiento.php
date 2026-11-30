@@ -1,5 +1,6 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
+<?php include("inc_edicion.php"); ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram				= date("Ymd");
@@ -36,6 +37,17 @@ $idestablecimiento_salud = $row_es[1];
 
     <!-- Custom styles for this page -->
     <link href="../vendor/datatables/dataTables.bootstrap4.min.css" rel="stylesheet">
+
+    <style>
+        /* Tabla más angosta: títulos en dos líneas y textos cortos que se acomodan según su largo (mismo tamaño de letra) */
+        #example th, #example td { vertical-align: middle; }
+        #example th { white-space: nowrap; }
+        #example td.col-ajusta { white-space: normal; min-width: 90px; max-width: 170px; }
+        #example td.col-accion { white-space: nowrap; }
+        /* ACCIÓN: VER arriba; editar/candado e historial debajo, con el mismo ancho */
+        #example td.col-accion .acciones { display: inline-flex; flex-direction: column; gap: 3px; }
+        #example td.col-accion .btn-block + .btn-block { margin-top: 0; }
+    </style>
 
 </head>
 
@@ -77,17 +89,17 @@ $idestablecimiento_salud = $row_es[1];
                                 <table class="table table-bordered" id="example" width="100%" cellspacing="0">
                                     <thead>
                                         <tr>  
-                                            <th>N°</th>                                     
-                                            <th>CÓDIGO REFERENCIA</th>
-                                            <th>PERSONA REFERIDA</th>
-                                            <th>EDAD</th> 
-                                            <th>CEDULA DE IDENTIDAD</th>   
-                                            <th>MOTIVO REFERENCIA</th>  
-                                            <th>ESPECIALIDAD MÉDICA</th>   
-                                            <th>ESTABLECIMIENTO DESTINO</th>                                            
-                                            <th>NIVEL / TIPO</th>
-                                            <th>FECHA / HORA</th>
-                                            <th>MÉDICO QUE ENVIO</th>
+                                            <th>N°</th>
+                                            <th>CÓDIGO<br>REFERENCIA</th>
+                                            <th>PERSONA<br>REFERIDA</th>
+                                            <th>EDAD</th>
+                                            <th>CÉDULA DE<br>IDENTIDAD</th>
+                                            <th>MOTIVO<br>REFERENCIA</th>
+                                            <th>ESPECIALIDAD<br>MÉDICA</th>
+                                            <th>ESTABLECIMIENTO<br>DESTINO</th>
+                                            <th>NIVEL /<br>TIPO</th>
+                                            <th>FECHA /<br>HORA</th>
+                                            <th>MÉDICO<br>QUE ENVIÓ</th>
                                             <th>ACCIÓN</th>
                                         </tr>
                                     </thead>
@@ -146,41 +158,35 @@ $idestablecimiento_salud = $row_es[1];
                                                     $edad=($ano-$anonaz);  
                                                     echo $edad ;?></td>
                                             <td><?php echo $row_n[4];?></td>
-                                            <td><?php echo $row_mo[1];?></td>
-                                            <td><?php echo $row_em[1];?></td>
-                                            <td><?php echo $row_es[1];?></td>
-                                            <td>
+                                            <td class="col-ajusta"><?php echo str_replace('/', '/<br>', (string)$row_mo[1]); // SERVICIOS/ arriba, ESPECIALIDAD abajo ?></td>
+                                            <td class="col-ajusta"><?php echo $row_em[1];?></td>
+                                            <td class="col-ajusta"><?php echo $row_es[1];?></td>
+                                            <td class="col-ajusta">
                                                 <?php echo $row_es[2];?> / <?php echo $row_es[3];?>
-                                            </td>  
+                                            </td>
                                             <td>
                                             <?php 
                                                 $fecha_r = explode('-',$row[23]);
                                                 $f_registro = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];?>
                                             <?php echo $f_registro;?></br><?php echo $row[24];?> 
                                             </td> 
-                                            <td>
-                                                <?php 
+                                            <td class="col-ajusta">
+                                                <?php
                                                 $sql_r =" SELECT nombre.nombre, nombre.paterno, nombre.materno FROM usuarios, nombre WHERE  ";
                                                 $sql_r.=" usuarios.idnombre=nombre.idnombre AND usuarios.idusuario='$row[25]' ";
                                                 $result_r = mysqli_query($link,$sql_r);
                                                 $row_r = mysqli_fetch_array($result_r);                    
                                                 echo mb_strtoupper($row_r[0]." ".$row_r[1]." ".$row_r[2]);?>
                                             </td>                                       
-                                        <td>
-                                        <form name="ATENCION-PSAFCI" action="valida_referencia_eess.php" method="post">
-                                            <input name="idreferencia_hc" type="hidden" value="<?php echo $row[0];?>">
-                                            <input name="idatencion_psafci" type="hidden" value="<?php echo $row[5];?>">
-                                            <input name="idestablecimiento_salud" type="hidden" value="<?php echo $idestablecimiento_salud;?>">
-                                            <input name="idnombre_integrante" type="hidden" value="<?php echo $row[7];?>">
-                                            <input name="edad" type="hidden" value="<?php echo $edad;?>">
-                                            <button type="submit" class="btn btn-info btn-icon-split">
-                                            <span class="icon text-white-50">
-                                                <i class="fas fa-hospital"></i>
-                                            </span>
-                                            <span class="text">VER REFERENCIA</span>    
-                                            </button>
-                                        </form>  
-                                        </td> 
+                                        <td class="col-accion"><div class="acciones">
+                                            <a class="btn btn-info btn-sm btn-block" href="mostrar_contrarreferencia_hc.php?id=<?php echo (int)$row[0];?>">
+                                                <i class="fas fa-hospital"></i> VER CONTRAREF
+                                            </a><?php
+                                            // Editar (amarillo) o candado gris con el motivo; historial (libreta) solo si tuvo cambios
+                                            echo ed_boton_editar(ed_regla_contrarreferencia($link, $row[0], $idusuario_ss, $perfil_ss), 'editar_contrarreferencia.php', $row[0]);
+                                            echo ed_boton_historial($link, 'CONTRARREFERENCIA', $row[0]);
+                                            ?>
+                                        </div></td>
                                         </tr>
                                      
                                 <?php
@@ -279,7 +285,10 @@ $idestablecimiento_salud = $row_es[1];
                             },
                         }
                     } );
+                // Mensajes al pasar el mouse sobre los botones (también en las páginas siguientes de la tabla)
+                $('body').tooltip({ selector: '[data-toggle="tooltip"]', container: 'body' });
                 } );
         </script>
+<?php include(__DIR__ . "/../comun/boton_subir.php"); ?>
 </body>
 </html>

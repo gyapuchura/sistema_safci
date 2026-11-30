@@ -1,5 +1,6 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	= date("Ymd");
@@ -117,9 +118,9 @@ $row_n=mysqli_fetch_array($result_n);
                      <form name="GUARDA_ADMISION_REF" id="form-admision-ref" action="guarda_admision_referencia.php" method="post" class="needs-validation" novalidate>
                                 <input type="hidden" name="idestado_referencia" value="<?php echo $row_ref[23];?>">
                         <div class="card shadow mb-4">
-                            <div class="card-header py-3">
-  
+                            <div class="card-header py-3 pd-encabezado">
                                 <h6 class="m-0 font-weight-bold text-primary">1.- IDENTIFICACIÓN DEL PACIENTE</h6>
+                                <?php echo pd_botones($link, $row_ref[7], array("corte" => pd_corte_referencia($link, $row_ref[0]))); // Documentos del paciente (solo ver) ?>
                             </div>
                             <div class="card-body">
 
@@ -356,7 +357,9 @@ $row_n=mysqli_fetch_array($result_n);
                             <div class="card-body">
                                     <?php
                                     $sql_sg =" SELECT idsigno_vital_psafci, talla, peso, temperatura, frec_cardiaca, frec_respiratoria, presion_arterial, presion_arterial_d, saturacion, glascow, alergia, ";
-                                    $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$idnombre_integrante_ss' AND idatencion_psafci='$idatencion_psafci_ss' ORDER BY idsigno_vital_psafci DESC LIMIT 1 ";
+                                    // Signos de ESTA referencia (REF); registros antiguos sin vínculo: el último de la atención sin dueño
+                                    $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$idnombre_integrante_ss' AND idatencion_psafci='$idatencion_psafci_ss' ";
+                                    $sql_sg.=" AND ((idreferencia_hc='" . (int)$row_ref[0] . "' AND origen_ref='REF') OR idreferencia_hc IS NULL) ORDER BY (idreferencia_hc IS NOT NULL) DESC, idsigno_vital_psafci DESC LIMIT 1 ";
                                     $result_sg = mysqli_query($link,$sql_sg);
                                     $row_sg = mysqli_fetch_array($result_sg);
                                     ?>                               
@@ -1000,36 +1003,10 @@ $row_n=mysqli_fetch_array($result_n);
                             $row_adj_ref = mysqli_fetch_assoc($res_adj_ref);
                             $archivo_referencia = $row_adj_ref['file_ref'];
                         }
-                        if (!empty($archivo_referencia) && file_exists("../files_ref/" . $archivo_referencia)) { 
+                        // Tarjeta compartida (comun/inc_visor_adjunto.php): solo aparece si la referencia tiene adjunto
+                        include_once(__DIR__ . "/../comun/inc_visor_adjunto.php");
+                        echo va_tarjeta($archivo_referencia, 'REF', array('titulo' => 'ADJUNTOS DE LA REFERENCIA ORIGINAL (IDA)', 'texto' => 'El médico de origen adjuntó exámenes complementarios.'));
                         ?>
-                            <div class="card border-left-success shadow h-100 py-2 mb-4 text-left">
-                                <div class="card-body">
-                                    <div class="row no-gutters align-items-center">
-                                        <div class="col mr-2">
-                                            <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
-                                                <i class="fas fa-paperclip"></i> ADJUNTOS DE LA REFERENCIA ORIGINAL (IDA)
-                                            </div>
-                                            <div class="h6 mb-0 font-weight-bold text-gray-800">
-                                                El médico de origen adjuntó complementarios.
-                                            </div>
-                                        </div>
-                                        <div class="col-auto">
-                                            <button class="btn btn-sm btn-outline-success shadow-sm mr-2" type="button" data-toggle="collapse" data-target="#visorRef" aria-expanded="false" aria-controls="visorRef">
-                                                <i class="fas fa-eye"></i> VER / OCULTAR
-                                            </button>
-                                            <a href="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_referencia); ?>" target="_blank" class="btn btn-sm btn-success shadow-sm">
-                                                <i class="fas fa-expand-arrows-alt"></i> COMPLETA
-                                            </a>
-                                        </div>
-                                    </div>
-                                    <div class="collapse mt-3" id="visorRef">
-                                        <div class="embed-responsive" style="height: 500px; border: 1px solid #d1d3e2; border-radius: 8px; overflow: hidden;">
-                                            <iframe src="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_referencia); ?>" style="width: 100%; height: 100%; border: none;" allowfullscreen></iframe>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        <?php } ?>
                         <?php if ($row_ref[23] == '2') { ?>
                             
                         
@@ -1201,36 +1178,10 @@ $row_n=mysqli_fetch_array($result_n);
                             $row_adj_con = mysqli_fetch_assoc($res_adj_con);
                             $archivo_contra = $row_adj_con['file_contra_ref'];
                         }
-                        if (!empty($archivo_contra) && file_exists("../files_ref/" . $archivo_contra)) { 
+                        // Tarjeta compartida (comun/inc_visor_adjunto.php): solo aparece si la contrarreferencia tiene adjunto
+                        include_once(__DIR__ . "/../comun/inc_visor_adjunto.php");
+                        echo va_tarjeta($archivo_contra, 'CREF', array('titulo' => 'ADJUNTOS DE LA CONTRARREFERENCIA (VUELTA)', 'texto' => 'El médico especialista adjuntó la epicrisis o laboratorios de retorno.'));
                         ?>
-                            <div class="card border-left-info shadow h-100 py-2 mb-4 text-left">
-                                <div class="card-body">
-                                    <div class="row no-gutters align-items-center">
-                                        <div class="col mr-2">
-                                            <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
-                                                <i class="fas fa-paperclip"></i> ADJUNTOS DE LA CONTRARREFERENCIA (VUELTA)
-                                            </div>
-                                            <div class="h6 mb-0 font-weight-bold text-gray-800">
-                                                El médico especialista adjuntó la Epicrisis o Laboratorios de retorno.
-                                            </div>
-                                        </div>
-                                        <div class="col-auto">
-                                            <button class="btn btn-sm btn-outline-info shadow-sm mr-2" type="button" data-toggle="collapse" data-target="#visorContra" aria-expanded="false" aria-controls="visorContra">
-                                                <i class="fas fa-eye"></i> VER / OCULTAR
-                                            </button>
-                                            <a href="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_contra); ?>" target="_blank" class="btn btn-sm btn-info shadow-sm">
-                                                <i class="fas fa-expand-arrows-alt"></i> COMPLETA
-                                            </a>
-                                        </div>
-                                    </div>
-                                    <div class="collapse mt-3" id="visorContra">
-                                        <div class="embed-responsive" style="height: 500px; border: 1px solid #d1d3e2; border-radius: 8px; overflow: hidden;">
-                                            <iframe src="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_contra); ?>" style="width: 100%; height: 100%; border: none;" allowfullscreen></iframe>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        <?php } ?>
                         <?php } else { ?>
                         
                         <div class="card shadow mb-4">

@@ -1,6 +1,7 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
 <?php include("../comun/inc_persona.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
 <?php
 /**
  * Resultado de la búsqueda de historia clínica por cédula.
@@ -93,7 +94,8 @@ $por_nombre = isset($ctx['modo']) && $ctx['modo'] === 'nombre';
                          . '<span class="text">CONFIRMAR E INICIAR ATENCIÓN</span></button></form>';
                 // "Corregir datos" e "Historia clínica": enlaces dentro del recuadro de datos (uno debajo del otro)
                 echo per_tarjeta_persona($p, array('color' => 'primary', 'ultima_atencion' => true, 'botones' => $botones,
-                                                   'editar' => 'modalCorregir' . $id, 'historia' => true));
+                                                   'editar' => 'modalCorregir' . $id, 'historia' => true,
+                                                   'documentos' => pd_botones($link, $id, array('editar' => true))));   // ver y anexar/actualizar
                 echo per_modal_correccion($link, $p, $token, 'primary');
             } ?>
 

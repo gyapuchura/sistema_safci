@@ -1,5 +1,7 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
+<?php include_once("inc_resumen_referencia.php"); // signos vitales en chips (rr_signos_chips) ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	= date("Ymd");
@@ -11,11 +13,51 @@ $idusuario_ss  =  $_SESSION['idusuario_ss'];
 $idnombre_ss   =  $_SESSION['idnombre_ss'];
 $perfil_ss     =  $_SESSION['perfil_ss'];
 
+// ?id=N&embed=1: la misma pantalla dentro de un modal (formulario de contrarreferencia), sin menú ni barra superior.
+// Por dirección y no por sesión (no cambia la referencia que el usuario tiene abierta en otras pestañas).
+$ref_embed = isset($_GET['embed']) && $_GET['embed'] === '1';
+if (isset($_GET['id'])) {
+    $id_get = (int)$_GET['id'];
+    $acceso = (string)$perfil_ss === 'ADMINISTRADOR';
+    if (!$acceso) {
+        $eess_u = cr_eess_usuario($link, (int)$idusuario_ss);
+        $acceso = $eess_u > 0 && (bool)cr_fila($link,
+            "SELECT 1 AS ok FROM referencia_hc r
+              WHERE r.idreferencia_hc = ?
+                AND (r.idestablecimiento_salud = ? OR r.idestablecimiento_receptor = ?
+                     OR EXISTS (SELECT 1 FROM deriva_referencia_hc d WHERE d.idreferencia_hc = r.idreferencia_hc
+                                   AND (d.idestablecimiento_salud_o = ? OR d.idestablecimiento_salud_r = ?)))",
+            'iiiii', array($id_get, $eess_u, $eess_u, $eess_u, $eess_u));
+    }
+    $r_get = $acceso ? cr_fila($link, "SELECT idreferencia_hc, idatencion_psafci, idnombre, idestablecimiento_receptor FROM referencia_hc WHERE idreferencia_hc = ?", 'i', array($id_get)) : null;
+    if (!$r_get) {
+        echo '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><link href="../css/sb-admin-2.min.css" rel="stylesheet"></head>'
+           . '<body class="p-4"><div class="alert alert-danger">No se encontró la referencia o no tiene acceso a ella.</div></body></html>';
+        exit();
+    }
+    $idreferencia_hc_ss         = (int)$r_get['idreferencia_hc'];
+    $idatencion_psafci_ss       = (int)$r_get['idatencion_psafci'];
+    $idestablecimiento_salud_ss = (int)$r_get['idestablecimiento_receptor'];
+    $idnombre_integrante_ss     = (int)$r_get['idnombre'];
+    $f_nac = cr_fila($link, "SELECT fecha_nac FROM nombre WHERE idnombre = ?", 'i', array($idnombre_integrante_ss));
+    $edad_ss = $f_nac ? ref_edad_simple($f_nac['fecha_nac']) : 0;
+} else {
 $idreferencia_hc_ss         = $_SESSION['idreferencia_hc_ss'];
 $idatencion_psafci_ss       = $_SESSION['idatencion_psafci_ss'];
 $idestablecimiento_salud_ss = $_SESSION['idestablecimiento_salud_ss'];
 $idnombre_integrante_ss     = $_SESSION['idnombre_integrante_ss'];
 $edad_ss                    = $_SESSION['edad_ss'];
+}
+
+/** Edad en años cumplidos a hoy. */
+function ref_edad_simple($fecha_nac)
+{
+    try {
+        return (new DateTime((string)$fecha_nac))->diff(new DateTime())->y;
+    } catch (Exception $e) {
+        return 0;
+    }
+}
 
 $sql_ref =" SELECT idreferencia_hc, iddepartamento, idred_salud, idmunicipio, idestablecimiento_salud, idatencion_psafci, codigo, idnombre, ";
 $sql_ref.=" discapacidad, nombre_acompanante, idparentesco_acomp, celular_acompanante, tel_establecimiento, estuvo_internado, dias_internacion, ";
@@ -64,6 +106,15 @@ $row_n=mysqli_fetch_array($result_n);
     <link href="../vendor/datatables/dataTables.bootstrap4.min.css" rel="stylesheet">
     <link rel="stylesheet" href="../css/jquery-ui.min.css">
     <link rel="stylesheet" href="../css/boton_mic.css">
+    <?php echo resumen_referencia_css(); // estilos de los signos vitales en chips ?>
+    <?php if ($ref_embed) { ?>
+    <style>
+        /* Dentro del modal: solo el contenido de la referencia */
+        #accordionSidebar, .topbar, .sticky-footer, .scroll-to-top, #btn-subir-inicio { display: none !important; }
+        #content-wrapper { background: #fff; }
+        .container { max-width: 100%; }
+    </style>
+    <?php } ?>
 
 </head>
 
@@ -98,8 +149,10 @@ $row_n=mysqli_fetch_array($result_n);
                     <div class="card-header py-3">
                             <div class="text-center">      
                                             
+                            <?php if (!$ref_embed) { ?>
                             <h6 class="text-info"><a onclick="history.back();"><- VOLVER</a></h6>
-                            <hr>  
+                            <hr>
+                            <?php } ?>
                         <div class="text-center">
                         <h4 class="m-0 font-weight-bold text-primary">REFERENCIA</h4>
                         <h4 class="m-0 font-weight-bold text-primary"><?php echo $row_ref[6]; ?></h4>
@@ -109,9 +162,11 @@ $row_n=mysqli_fetch_array($result_n);
 
                     
                         <div class="card shadow mb-4">
-                            <div class="card-header py-3">
-  
+                            <div class="card-header py-3 pd-encabezado">
                                 <h6 class="m-0 font-weight-bold text-primary">1.- IDENTIFICACIÓN DEL PACIENTE</h6>
+                                <?php // Documentos del paciente: edita solo quien trabaja en el establecimiento que hizo la referencia; los demás (hospital, Telesalud, niveles) solo ven
+                                echo pd_botones($link, $row_ref[7], array("corte" => pd_corte_referencia($link, $row_ref[0]),
+                                    "editar" => (int)$row_ref[4] > 0 && pd_establecimiento_usuario($link, $idusuario_ss) === (int)$row_ref[4])); ?>
                             </div>
                             <div class="card-body">
 
@@ -347,64 +402,66 @@ $row_n=mysqli_fetch_array($result_n);
                             <div class="card-body">
                                     <?php
                                     $sql_sg =" SELECT idsigno_vital_psafci, talla, peso, temperatura, frec_cardiaca, frec_respiratoria, presion_arterial, presion_arterial_d, saturacion, glascow, alergia, ";
-                                    $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$idnombre_integrante_ss' AND idatencion_psafci='$idatencion_psafci_ss' ORDER BY idsigno_vital_psafci DESC LIMIT 1 ";
+                                    // Signos de ESTA referencia (REF); registros antiguos sin vínculo: el último de la atención sin dueño
+                                    $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$idnombre_integrante_ss' AND idatencion_psafci='$idatencion_psafci_ss' ";
+                                    $sql_sg.=" AND ((idreferencia_hc='" . (int)$row_ref[0] . "' AND origen_ref='REF') OR idreferencia_hc IS NULL) ORDER BY (idreferencia_hc IS NOT NULL) DESC, idsigno_vital_psafci DESC LIMIT 1 ";
                                     $result_sg = mysqli_query($link,$sql_sg);
                                     $row_sg = mysqli_fetch_array($result_sg);
                                     ?>                               
-                                <div class="form-group row">  
+                                <div class="form-group row">
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">TALLA </br>[Centímetros]:</h6>
                                         <input type="text" class="form-control" placeholder="En Centrimetros"
-                                            name="talla" value="<?php echo $row_sg[1];?>" disabled>                
-                                    </div>                             
+                                            name="talla" value="<?php echo $row_sg[1];?>" disabled>
+                                    </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">PESO </br>[kg]:</h6>
-                                        <input type="number" class="form-control"              
-                                            name="peso" value="<?php echo $row_sg[2];?>" disabled>                
+                                        <input type="number" class="form-control"
+                                            name="peso" value="<?php echo $row_sg[2];?>" disabled>
                                     </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">TEMPERATURA</br>[°C]:</h6>
-                                        <input type="text" class="form-control" 
-                                            name="temperatura" placeholder="" value="<?php echo $row_sg[3];?>" disabled>                
+                                        <input type="text" class="form-control"
+                                            name="temperatura" placeholder="" value="<?php echo $row_sg[3];?>" disabled>
                                     </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">FRECUENCIA CARDIACA </br>[lpm]:</h6>
-                                        <input type="text" class="form-control" 
-                                            name="frec_cardiaca" value="<?php echo $row_sg[4];?>" disabled>                
+                                        <input type="text" class="form-control"
+                                            name="frec_cardiaca" value="<?php echo $row_sg[4];?>" disabled>
                                     </div>
                                 </div>
 
                                 <?php  if ($edad_ss > '5') {  //******* PARA MAYOR DE 5 ANOS */ ?>
-                            
+
                                 <div class="form-group row">
                                     <div class="col-sm-3">
-                                    <h6 class="text-primary">FRECUENCIA RESPIRATORIA </br>[cpm]:</h6> 
-                                        <input type="number" class="form-control" 
-                                            name="frec_respiratoria" value="<?php echo $row_sg[5];?>" disabled>                
-                                    </div> 
+                                    <h6 class="text-primary">FRECUENCIA RESPIRATORIA </br>[cpm]:</h6>
+                                        <input type="number" class="form-control"
+                                            name="frec_respiratoria" value="<?php echo $row_sg[5];?>" disabled>
+                                    </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">PRESIÓN ARTERIAL</br>Sistólica [mmHg]:</h6>
-                                        <input type="number" class="form-control"              
-                                            name="presion_arterial"  placeholder="Sistólica" value="<?php echo $row_sg[6];?>" disabled>               
+                                        <input type="number" class="form-control"
+                                            name="presion_arterial"  placeholder="Sistólica" value="<?php echo $row_sg[6];?>" disabled>
                                     </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary"> </br>diastólica [mmHg]</h6>
-                                            <input type="number" class="form-control"              
-                                            name="presion_arterial_d" placeholder="Diastólica" value="<?php echo $row_sg[7];?>" disabled>                
+                                            <input type="number" class="form-control"
+                                            name="presion_arterial_d" placeholder="Diastólica" value="<?php echo $row_sg[7];?>" disabled>
                                     </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">SATURACIÓN</br>[% O2]:</h6>
                                         <input type="number" class="form-control"
-                                            name="saturacion" value="<?php echo $row_sg[8];?>" disabled>                
+                                            name="saturacion" value="<?php echo $row_sg[8];?>" disabled>
                                     </div>
                                 </div>
 
-                                <div class="form-group row">  
+                                <div class="form-group row">
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">GLASCOW:</br> </h6>
-                                        <input type="number" class="form-control" 
-                                            name="glascow" placeholder="" value="<?php echo $row_sg[9];?>" disabled>                
-                                    </div>  
+                                        <input type="number" class="form-control"
+                                            name="glascow" placeholder="" value="<?php echo $row_sg[9];?>" disabled>
+                                    </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">ALÉRGIAS:</h6>
                                     SI <input type="radio" name="alergia" value="SI" <?php if ($row_sg[10] =='SI') { echo 'checked'; } else { } ?> disabled></br>
@@ -421,33 +478,33 @@ $row_n=mysqli_fetch_array($result_n);
 
                                 <div class="form-group row">
                                     <div class="col-sm-3">
-                                    <h6 class="text-primary">FRECUENCIA RESPIRATORIA </br>[cpm]:</h6> 
-                                        <input type="number" class="form-control" 
-                                            name="frec_respiratoria" value="0" disabled>                
-                                    </div> 
-                                    <div class="col-sm-3">
-                                    <h6 class="text-primary">SATURACIÓN</br>[% O2]:</h6>   
+                                    <h6 class="text-primary">FRECUENCIA RESPIRATORIA </br>[cpm]:</h6>
                                         <input type="number" class="form-control"
-                                            name="saturacion" value="0" disabled>             
+                                            name="frec_respiratoria" value="0" disabled>
+                                    </div>
+                                    <div class="col-sm-3">
+                                    <h6 class="text-primary">SATURACIÓN</br>[% O2]:</h6>
+                                        <input type="number" class="form-control"
+                                            name="saturacion" value="0" disabled>
                                     </div>
                                     <div class="col-sm-3">
                                     <!-- <h6 class="text-primary">PRESIÓN ARTERIAL</br>Sistólica [mmHg]:</h6>  para menor de 5 anos -->
-                                        <input type="hidden" class="form-control"              
-                                            name="presion_arterial"  placeholder="Sistólica" value="0">               
+                                        <input type="hidden" class="form-control"
+                                            name="presion_arterial"  placeholder="Sistólica" value="0">
                                     </div>
                                     <div class="col-sm-3">
-                                    <!-- <h6 class="text-primary"> </br>diastólica [mmHg]</h6>   para menor de 5 anos    --> 
-                                            <input type="hidden" class="form-control"              
-                                            name="presion_arterial_d" placeholder="Diastólica" value="0">          
+                                    <!-- <h6 class="text-primary"> </br>diastólica [mmHg]</h6>   para menor de 5 anos    -->
+                                            <input type="hidden" class="form-control"
+                                            name="presion_arterial_d" placeholder="Diastólica" value="0">
                                     </div>
                                 </div>
 
-                                <div class="form-group row">  
+                                <div class="form-group row">
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">GLASCOW:</br> </h6>
-                                        <input type="number" class="form-control" 
-                                            name="glascow" placeholder="" value="<?php echo $row_sg[9];?>" disabled>               
-                                    </div>  
+                                        <input type="number" class="form-control"
+                                            name="glascow" placeholder="" value="<?php echo $row_sg[9];?>" disabled>
+                                    </div>
                                     <div class="col-sm-3">
                                     <h6 class="text-primary">ALÉRGIAS:</h6>
                                     SI <input type="radio" name="alergia" value="SI" <?php if ($row_sg[10] =='SI') { echo 'checked'; } else { } ?> disabled></br>
@@ -456,7 +513,7 @@ $row_n=mysqli_fetch_array($result_n);
                                     <div class="col-sm-6">
                                     <h6 class="text-primary">DESCRIPCIÓN DE LA ALÉRGIA</h6>
                                     <textarea class="form-control" rows="3" name="descripcion_alergia" id="descripcion_alergia" disabled></textarea>
-                                    <button type="button" class="btn-mic" onclick="iniciarDictado('descripcion_alergia')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>                            
+                                    <button type="button" class="btn-mic" onclick="iniciarDictado('descripcion_alergia')"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg></button>
                                     </div>
                                 </div>
 
@@ -978,111 +1035,41 @@ $row_n=mysqli_fetch_array($result_n);
                           
                         </div>
 
-                        <?php 
-                        $archivo_referencia_mostrar = "";
-                        $sql_adj_mostrar = "SELECT file_ref FROM referencia_hc WHERE idreferencia_hc = '$idreferencia_hc_ss'";
-                        $res_adj_mostrar = mysqli_query($link, $sql_adj_mostrar);
-                        if ($res_adj_mostrar && mysqli_num_rows($res_adj_mostrar) > 0) {
-                            $row_adj_mostrar = mysqli_fetch_assoc($res_adj_mostrar);
-                            $archivo_referencia_mostrar = $row_adj_mostrar['file_ref'];
-                        }
-
-                        // Verificamos que el archivo exista en la carpeta física
-                        if (!empty($archivo_referencia_mostrar) && file_exists("../files_ref/" . $archivo_referencia_mostrar)) { 
+                        <?php
+                        // Adjuntos de la referencia y de la contrarreferencia: tarjeta compartida (comun/inc_visor_adjunto.php).
+                        // Cada una aparece solo si ese lado adjuntó.
+                        include_once(__DIR__ . "/../comun/inc_visor_adjunto.php");
+                        $fila_adj = cr_fila($link, "SELECT file_ref, file_contra_ref FROM referencia_hc WHERE idreferencia_hc = ?", 'i', array((int)$idreferencia_hc_ss));
+                        echo va_tarjeta($fila_adj ? $fila_adj['file_ref'] : '', 'REF');
+                        echo va_tarjeta($fila_adj ? $fila_adj['file_contra_ref'] : '', 'CREF');
                         ?>
-                            <div class="card border-left-success shadow h-100 py-2 mb-4 text-left">
-                                <div class="card-body">
-                                    <div class="row no-gutters align-items-center">
-                                        <div class="col mr-2">
-                                            <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
-                                                <i class="fas fa-paperclip"></i> ADJUNTOS DE LA REFERENCIA
-                                            </div>
-                                            <div class="h6 mb-0 font-weight-bold text-gray-800">
-                                                El personal de salud que realizó la referencia adjuntó documentos.
-                                            </div>
-                                        </div>
-                                        <div class="col-auto">
-                                            <button class="btn btn-sm btn-outline-success shadow-sm mr-2" type="button" data-toggle="collapse" data-target="#visorMostrar" aria-expanded="false" aria-controls="visorMostrar">
-                                                <i class="fas fa-eye"></i> VER / OCULTAR
-                                            </button>
-                                            <a href="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_referencia_mostrar); ?>" target="_blank" class="btn btn-sm btn-success shadow-sm">
-                                                <i class="fas fa-expand-arrows-alt"></i> PANTALLA COMPLETA
-                                            </a>
-                                        </div>
-                                    </div>
-                                    <div class="collapse mt-3" id="visorMostrar">
-                                        <div class="embed-responsive" style="height: 500px; border: 1px solid #d1d3e2; border-radius: 8px; overflow: hidden; background-color: #eaecf4;">
-                                            <iframe src="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_referencia_mostrar); ?>" style="width: 100%; height: 100%; border: none;" allowfullscreen></iframe>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        <?php } ?>
-                        <?php 
-                        $archivo_contra_mostrar = "";
-                        $sql_adj_con_mostrar = "SELECT file_contra_ref FROM referencia_hc WHERE idreferencia_hc = '$idreferencia_hc_ss'";
-                        $res_adj_con_mostrar = mysqli_query($link, $sql_adj_con_mostrar);
-                        if ($res_adj_con_mostrar && mysqli_num_rows($res_adj_con_mostrar) > 0) {
-                            $row_adj_con_mostrar = mysqli_fetch_assoc($res_adj_con_mostrar);
-                            $archivo_contra_mostrar = $row_adj_con_mostrar['file_contra_ref'];
-                        }
-                        
-                        // Solo mostramos el banner azul si existe un archivo de contrarreferencia guardado físicamente
-                        if (!empty($archivo_contra_mostrar) && file_exists("../files_ref/" . $archivo_contra_mostrar)) { 
-                        ?>
-                            <div class="card border-left-info shadow h-100 py-2 mb-4 text-left">
-                                <div class="card-body">
-                                    <div class="row no-gutters align-items-center">
-                                        <div class="col mr-2">
-                                            <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
-                                                <i class="fas fa-file-medical"></i> ADJUNTOS DE LA CONTRARREFERENCIA
-                                            </div>
-                                            <div class="h6 mb-0 font-weight-bold text-gray-800">
-                                                El personal de salud que valoró el caso adjuntó documentos.
-                                            </div>
-                                        </div>
-                                        <div class="col-auto">
-                                            <button class="btn btn-sm btn-outline-info shadow-sm mr-2" type="button" data-toggle="collapse" data-target="#visorContraMostrar" aria-expanded="false" aria-controls="visorContraMostrar">
-                                                <i class="fas fa-eye"></i> VER / OCULTAR
-                                            </button>
-                                            <a href="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_contra_mostrar); ?>" target="_blank" class="btn btn-sm btn-info shadow-sm">
-                                                <i class="fas fa-expand-arrows-alt"></i> PANTALLA COMPLETA
-                                            </a>
-                                        </div>
-                                    </div>
-                                    <div class="collapse mt-3" id="visorContraMostrar">
-                                        <div class="embed-responsive" style="height: 500px; border: 1px solid #d1d3e2; border-radius: 8px; overflow: hidden; background-color: #eaecf4;">
-                                            <iframe src="../comun/ver_adjunto.php?f=<?php echo rawurlencode($archivo_contra_mostrar); ?>" style="width: 100%; height: 100%; border: none;" allowfullscreen></iframe>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        <?php } ?>
 
-                        <div class="text-center">   
-                                <div class="form-group row">
-                                    <div class="col-sm-6">
-                                        <a class="btn btn-success btn-icon-split" href="../referencia_safci/imprime_formulario_d7.php?idreferencia_hc=<?php echo $idreferencia_hc_ss;?>" target="_blank" onClick="window.open(this.href, this.target, 'width=1000,height=1000,top=50, left=600, scrollbars=YES'); return false;">                        
-                                        <span class="icon text-white-50">
-                                            <i class="fas fa-book"></i>
-                                        </span>
-                                        <span class="text">IMPRIMIR FORMULARIO D7</span>
-                                        </a> 
-                                    </div>                              
-                                    <div class="col-sm-6">
-
-                                    <?php  if ($row_ref[26] == '2') {  ?>
-                                        <a class="btn btn-info btn-icon-split" href="../referencia_safci/imprime_formulario_d7a.php?idreferencia_hc=<?php echo $idreferencia_hc_ss;?>" target="_blank" onClick="window.open(this.href, this.target, 'width=1000,height=1000,top=50, left=600, scrollbars=YES'); return false;">                        
-                                        <span class="icon text-white-50">
-                                            <i class="fas fa-book"></i>
-                                        </span>
-                                        <span class="text">IMPRIMIR FORMULARIO D7a</span>
-                                        </a> 
-                                    <?php   } else {  ?>
-                                    <?php } ?>
-                                    </div>                              
-                                </div>                         
+                        <!-- Botones en una fila, todos del mismo tamaño: D7, D7a y VER CONTRARREFERENCIA (los dos últimos solo si ya fue contrarreferida) -->
+                        <style>
+                            /* Todos los botones con el ancho del texto más largo, juntos y centrados; en pantallas angostas, uno debajo de otro */
+                            .botones-fila { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .75rem; }
+                            .botones-fila .btn-icon-split { width: 100%; }
+                            .botones-fila .btn-icon-split .text { flex: 1; text-align: center; }
+                            @media (max-width: 767.98px) { .botones-fila { grid-auto-flow: row; } }
+                        </style>
+                        <div class="text-center mb-3">
+                            <div class="botones-fila">
+                                <a class="btn btn-success btn-icon-split" href="../referencia_safci/imprime_formulario_d7.php?idreferencia_hc=<?php echo $idreferencia_hc_ss;?>" target="_blank" onClick="window.open(this.href, this.target, 'width=1000,height=1000,top=50, left=600, scrollbars=YES'); return false;">
+                                <span class="icon text-white-50"><i class="fas fa-book"></i></span>
+                                <span class="text">IMPRIMIR FORMULARIO D7</span>
+                                </a>
+                            <?php  if ($row_ref[26] == '2') {  ?>
+                                <a class="btn btn-info btn-icon-split" href="../referencia_safci/imprime_formulario_d7a.php?idreferencia_hc=<?php echo $idreferencia_hc_ss;?>" target="_blank" onClick="window.open(this.href, this.target, 'width=1000,height=1000,top=50, left=600, scrollbars=YES'); return false;">
+                                <span class="icon text-white-50"><i class="fas fa-book"></i></span>
+                                <span class="text">IMPRIMIR FORMULARIO D7a</span>
+                                </a>
+                                <a class="btn btn-primary btn-icon-split" href="mostrar_contrarreferencia_hc.php?id=<?php echo (int)$idreferencia_hc_ss;?>"<?php echo $ref_embed ? ' target="_top"' : ''; ?>>
+                                <span class="icon text-white-50"><i class="fas fa-file-medical"></i></span>
+                                <span class="text">VER CONTRARREFERENCIA</span>
+                                </a>
+                            <?php } ?>
                             </div>
+                        </div>
 
                     </div>
                 </div>
@@ -1146,7 +1133,7 @@ $row_n=mysqli_fetch_array($result_n);
         <script>$("#fecha1").datepicker($.datepicker.regional[ "es" ]);</script>
         <script src="../js/funciones.js"></script>
 
- 
+<?php if (!$ref_embed) { include(__DIR__ . "/../comun/boton_subir.php"); }   // flecha para subir al inicio ?>
 
 </body>
 </html>

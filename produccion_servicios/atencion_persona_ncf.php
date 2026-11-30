@@ -1,6 +1,7 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
 <?php include("../comun/inc_persona.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	= date("Ymd");
@@ -114,6 +115,7 @@ $ncf_precarga = per_ncf_precarga_tomar();
             </div>
         </div>
         <div class="card-body" id="tipo_atencion_nfc"></div> 
+        <?php echo pd_botones_pendiente(); // CI / SEGURO del paciente nuevo: se copian a "INFORMACIÓN DE FILIACIÓN" y quedan pendientes hasta guardar ?>
         
     
     </div>

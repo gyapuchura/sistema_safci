@@ -213,7 +213,9 @@ $row_ai=mysqli_fetch_array($result_ai);
 
             <?php
             $sql_sg =" SELECT idsigno_vital_psafci, talla, peso, temperatura, frec_cardiaca, frec_respiratoria, presion_arterial, presion_arterial_d, saturacion, glascow, alergia, ";
-            $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$row_ref[7]' AND idatencion_psafci='$row_ref[5]' ORDER BY idsigno_vital_psafci DESC LIMIT 1 ";
+            // Signos de alta de ESTA contrarreferencia (CREF); si es un registro antiguo sin vínculo, el último de la atención sin dueño
+            $sql_sg.=" descripcion_alergia, imc FROM signo_vital_psafci WHERE idnombre ='$row_ref[7]' AND idatencion_psafci='$row_ref[5]' ";
+            $sql_sg.=" AND ((idreferencia_hc='" . (int)$row_ref[0] . "' AND origen_ref='CREF') OR idreferencia_hc IS NULL) ORDER BY (idreferencia_hc IS NOT NULL) DESC, idsigno_vital_psafci DESC LIMIT 1 ";
             $result_sg = mysqli_query($link,$sql_sg);
             $row_sg = mysqli_fetch_array($result_sg);
             ?> 

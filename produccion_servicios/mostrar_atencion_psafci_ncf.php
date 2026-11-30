@@ -1,5 +1,6 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
+<?php include("../comun/inc_documento_paciente.php"); ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	= date("Ymd");
@@ -90,8 +91,9 @@ $row_ps=mysqli_fetch_array($result_ps);
 <!-- BEGIN aqui va el comntenido de la pagina ---->
 
             <div class="card shadow mb-4">
-                <div class="card-header py-3">
+                <div class="card-header py-3 pd-encabezado">
                     <h6 class="m-0 font-weight-bold text-info">1.- INFORMACIÓN DE FILIACIÓN</h6>
+                    <?php echo pd_botones($link, $idnombre_paciente_ss, array("editar" => true, "asociar_ncf" => true)); // CI y SEGURO; asocia lo anexado durante la atención ?>
                 </div>
                 <div class="card-body">
 

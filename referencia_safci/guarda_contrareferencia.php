@@ -56,129 +56,10 @@ if ($idreferencia_hc <= 0 || $idderiva_referencia_hc <= 0) {
 }
 
 // -------------------------------------------------------------------------
-// 3. Lectura de campos
+// 3 a 6. Lectura y validación de campos, telesalud, diagnósticos y adjunto
+//        (función compartida con la edición: inc_contrareferencia.php -> cr_leer_formulario)
 // -------------------------------------------------------------------------
-function cr_txt($clave)
-{
-    return isset($_POST[$clave]) ? mb_strtoupper(trim((string)$_POST[$clave]), 'UTF-8') : '';
-}
-function cr_num($clave)
-{
-    if (!isset($_POST[$clave])) {
-        return null;
-    }
-    $v = str_replace(',', '.', trim((string)$_POST[$clave]));
-    return ($v !== '' && is_numeric($v)) ? $v : null;
-}
-
-$dias_internacion_ref = cr_num('dias_internacion_ref');
-$dias_internacion_ref = ($dias_internacion_ref === null) ? '0' : (string)max(0, (int)$dias_internacion_ref);
-
-// Signos vitales (vacío = NULL)
-$talla              = cr_num('talla');
-$peso               = cr_num('peso');
-$temperatura        = cr_num('temperatura');
-$frec_cardiaca      = cr_num('frec_cardiaca');
-$frec_respiratoria  = cr_num('frec_respiratoria');
-$presion_arterial   = cr_num('presion_arterial');
-$presion_arterial_d = cr_num('presion_arterial_d');
-$saturacion         = cr_num('saturacion');
-
-// Textos
-$evolucion_complicacion          = cr_txt('evolucion_complicacion');
-$examenes_complementarios_egreso = cr_txt('examenes_complementarios_egreso');
-$otros_examenes                  = cr_txt('otros_examenes');
-$tratamientos_realizados         = cr_txt('tratamientos_realizados');
-$recomendaciones_paciente        = cr_txt('recomendaciones_paciente');
-$otros_anexos                    = cr_txt('otros_anexos');
-$observaciones_recomendaciones   = cr_txt('observaciones_recomendaciones');
-$contacto_contraref              = cr_txt('contacto_contraref');
-$nombre_acompanante_cref         = cr_txt('nombre_acompanante_cref');
-$tel_establecimiento_cref        = isset($_POST['tel_establecimiento_cref']) ? trim((string)$_POST['tel_establecimiento_cref']) : '';
-$contacto_eess_cref              = (isset($_POST['contacto_eess_cref']) && $_POST['contacto_eess_cref'] === 'SI') ? 'SI' : 'NO';
-
-// -------------------------------------------------------------------------
-// 4. Telesalud (IDs del catálogo; sin marcar = NO)
-// -------------------------------------------------------------------------
-$por_telesalud = (isset($_POST['por_telesalud']) && $_POST['por_telesalud'] === 'SI') ? 'SI' : 'NO';
-
-if ($por_telesalud === 'SI') {
-    $idtiempo_ts              = isset($_POST['idtiempo_ts']) ? (int)$_POST['idtiempo_ts'] : 0;
-    $idtipo_teleinterconsulta = isset($_POST['idtipo_teleinterconsulta']) ? (int)$_POST['idtipo_teleinterconsulta'] : 0;
-    $atencion_sitio           = isset($_POST['atencion_sitio']) ? (string)$_POST['atencion_sitio'] : '';
-
-    $ok_tiempo = $idtiempo_ts > 0 && cr_fila($link, "SELECT idtiempo_ts FROM tiempo_ts WHERE idtiempo_ts = ?", 'i', array($idtiempo_ts));
-    $ok_tipo   = $idtipo_teleinterconsulta > 1 && cr_fila($link, "SELECT idtipo_teleinterconsulta FROM tipo_teleinterconsulta WHERE idtipo_teleinterconsulta = ?", 'i', array($idtipo_teleinterconsulta));
-    $ok_sitio  = in_array($atencion_sitio, array('SI', 'NO'), true);
-
-    if (!$ok_tiempo || !$ok_tipo || !$ok_sitio) {
-        cr_aviso("Marcó POR TELESALUD pero falta TIEMPO, ATENCIÓN EN SITIO o TIPO DE TELEINTERCONSULTA.\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-    }
-} else {
-    // No es por Telesalud: tipo = 1 (NINGUNO, igual que guarda_referencia.php); tiempo y sitio vacíos
-    $idtiempo_ts              = null;
-    $atencion_sitio           = null;
-    $idtipo_teleinterconsulta = 1;
-}
-
-// -------------------------------------------------------------------------
-// 5. Diagnósticos de egreso: el 1 es obligatorio; 2 y 3 opcionales,
-//    pero si tienen texto deben tener CIE-10.
-// -------------------------------------------------------------------------
-$diagnosticos = (isset($_POST['diagnostico_egreso']) && is_array($_POST['diagnostico_egreso'])) ? $_POST['diagnostico_egreso'] : array();
-$patologias   = (isset($_POST['idpatologia']) && is_array($_POST['idpatologia'])) ? $_POST['idpatologia'] : array();
-
-$claves = array_unique(array_merge(array_keys($diagnosticos), array_keys($patologias)));
-$claves = array_filter($claves, function ($k) { return is_numeric($k) && (int)$k >= 0; });
-sort($claves);
-
-$filas_dx = array();
-foreach ($claves as $clave) {
-    $clave  = (int)$clave;
-    $texto  = isset($diagnosticos[$clave]) ? mb_strtoupper(trim((string)$diagnosticos[$clave]), 'UTF-8') : '';
-    $id_pat = isset($patologias[$clave]) ? (int)$patologias[$clave] : 0;
-
-    if ($texto === '' && $id_pat <= 0) {
-        continue; // fila vacía (permitido en 2 y 3)
-    }
-    if ($id_pat <= 0) {
-        if ($clave === 0) {
-            continue; // se reporta abajo como falta del diagnóstico principal
-        }
-        cr_aviso("El diagnóstico " . ($clave + 1) . " tiene texto pero no tiene CIE-10 seleccionado.\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-    }
-    if (!cr_fila($link, "SELECT idpatologia FROM patologia WHERE idpatologia = ?", 'i', array($id_pat))) {
-        cr_aviso("El CIE-10 del diagnóstico " . ($clave + 1) . " no es válido.\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-    }
-    $filas_dx[$clave] = array('texto' => $texto, 'id' => $id_pat);
-}
-
-if (!isset($filas_dx[0])) {
-    cr_aviso("Falta el diagnóstico CIE-10 principal (diagnóstico 1).\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-}
-
-// -------------------------------------------------------------------------
-// 6. Adjunto: se valida ANTES de guardar (se mueve al final, si todo salió bien)
-// -------------------------------------------------------------------------
-$adjunto = null;
-if (isset($_FILES['archivo_contrareferencia_pdf']) && $_FILES['archivo_contrareferencia_pdf']['error'] !== UPLOAD_ERR_NO_FILE) {
-    $f = $_FILES['archivo_contrareferencia_pdf'];
-    $limite_mb = cr_limite_adjunto_mb();
-    if ($f['error'] === UPLOAD_ERR_INI_SIZE || $f['error'] === UPLOAD_ERR_FORM_SIZE) {
-        cr_aviso("Los archivos adjuntos superan el tamaño máximo permitido ($limite_mb MB).\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-    }
-    if ($f['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
-        error_log("[contrarreferencia] error de subida " . $f['error'] . " ref=$idreferencia_hc usuario=$idusuario_ss");
-        cr_aviso("El archivo adjunto no llegó completo (posible corte de conexión).\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-    }
-    if ((int)$f['size'] > cr_limite_adjunto()) {
-        cr_aviso("Los archivos adjuntos suman " . round($f['size'] / 1048576, 1) . " MB y el máximo permitido es $limite_mb MB.\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-    }
-    if (file_get_contents($f['tmp_name'], false, null, 0, 5) !== '%PDF-') {
-        cr_aviso("El archivo adjunto no es un PDF válido.\nLa contrarreferencia NO se registró.$MSG_ATRAS");
-    }
-    $adjunto = $f['tmp_name'];
-}
+extract(cr_leer_formulario($link, $MSG_ATRAS, true, $idreferencia_hc));
 
 // -------------------------------------------------------------------------
 // 7. Transacción: verificación del caso + escritura
@@ -283,11 +164,13 @@ try {
     }
     cr_ejecutar($link,
         "INSERT INTO signo_vital_psafci (idatencion_psafci, idnombre, edad, frec_cardiaca, peso, talla, frec_respiratoria,
-                presion_arterial, presion_arterial_d, temperatura, saturacion, imc, fecha_registro, hora_registro, idusuario)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        'ii' . 'ssssssssss' . 'ss' . 'i',
+                presion_arterial, presion_arterial_d, temperatura, saturacion, imc, fecha_registro, hora_registro, idusuario,
+                idreferencia_hc, origen_ref)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CREF')",
+        'ii' . 'ssssssssss' . 'ss' . 'i' . 'i',
         array($idatencion_psafci, $idnombre_paciente, $edad, $frec_cardiaca, $peso, $talla, $frec_respiratoria,
-              $presion_arterial, $presion_arterial_d, $temperatura, $saturacion, $imc, $fecha, $hora, $idusuario_ss));
+              $presion_arterial, $presion_arterial_d, $temperatura, $saturacion, $imc, $fecha, $hora, $idusuario_ss,
+              $idreferencia_hc));
 
     mysqli_commit($link);
     $en_transaccion = false;

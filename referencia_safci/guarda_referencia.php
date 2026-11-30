@@ -94,163 +94,11 @@ $row_cf = cr_fila($link,
 $idarea_influencia = $row_cf ? $row_cf['idarea_influencia'] : '2';
 
 // -------------------------------------------------------------------------
-// 3. Lectura de campos
+// 3 a 5. Lectura y validación de los campos, diagnósticos y adjunto
+//        (función compartida con la edición: inc_referencia.php -> ref_leer_formulario)
+//        La edad para validar el CIE-10 es la misma con la que se abrió el formulario (la que usó el buscador).
 // -------------------------------------------------------------------------
-function ref_txt($clave)
-{
-    return isset($_POST[$clave]) ? mb_strtoupper(trim((string)$_POST[$clave]), 'UTF-8') : '';
-}
-function ref_num($clave)
-{
-    if (!isset($_POST[$clave])) {
-        return '';
-    }
-    $v = str_replace(',', '.', trim((string)$_POST[$clave]));
-    return ($v !== '' && is_numeric($v)) ? $v : '';
-}
-function ref_id($clave, $defecto = 0)
-{
-    return (isset($_POST[$clave]) && (int)$_POST[$clave] > 0) ? (int)$_POST[$clave] : (int)$defecto;
-}
-
-$discapacidad = isset($_POST['discapacidad']) ? (string)$_POST['discapacidad'] : '';
-if ($discapacidad !== 'SI' && $discapacidad !== 'NO') {
-    ref_aviso("Falta indicar si es PERSONA CON DISCAPACIDAD. La referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-}
-
-// Textos cortos recortados al tamaño de su columna (evita error si el servidor de base de datos es estricto)
-$nombre_acompanante  = isset($_POST['nombre_acompanante']) ? mb_substr(trim((string)$_POST['nombre_acompanante']), 0, 100, 'UTF-8') : '';
-$idparentesco_acomp  = ref_id('idparentesco_acomp');
-$idparentesco_acomp  = $idparentesco_acomp > 0 ? $idparentesco_acomp : null;
-$celular_acompanante = isset($_POST['celular_acompanante']) ? substr(preg_replace('/[^0-9]/', '', (string)$_POST['celular_acompanante']), 0, 45) : '';
-$tel_establecimiento = isset($_POST['tel_establecimiento']) ? substr(preg_replace('/[^0-9]/', '', (string)$_POST['tel_establecimiento']), 0, 45) : '';
-
-// Signos vitales
-$talla              = ref_num('talla');
-$peso               = ref_num('peso');
-$temperatura        = ref_num('temperatura');
-$frec_cardiaca      = ref_num('frec_cardiaca');
-$frec_respiratoria  = ref_num('frec_respiratoria');
-$presion_arterial   = ref_num('presion_arterial');
-$presion_arterial_d = ref_num('presion_arterial_d');
-$saturacion         = ref_num('saturacion');
-$glascow            = ref_num('glascow');
-
-// Alergia: si el campo de descripción estaba bloqueado (NO), se guarda NINGUNA (igual que antes)
-$alergia             = (isset($_POST['alergia']) && $_POST['alergia'] === 'SI') ? 'SI' : 'NO';
-$descripcion_alergia = isset($_POST['descripcion_alergia']) ? ref_txt('descripcion_alergia') : 'NINGUNA';
-if ($alergia === 'SI' && $descripcion_alergia === '') {
-    ref_aviso("Marcó ALERGIAS = SI pero falta la descripción de la alergia. La referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-}
-
-$datos_perinatales = isset($_POST['datos_perinatales']) ? $_POST['datos_perinatales'] : 'NO';
-
-$estuvo_internado = (isset($_POST['estuvo_internado']) && $_POST['estuvo_internado'] === 'SI') ? 'SI' : 'NO';
-$dias_internacion = isset($_POST['dias_internacion']) ? substr(preg_replace('/[^0-9]/', '', (string)$_POST['dias_internacion']), 0, 5) : '0';
-if ($estuvo_internado === 'SI' && (int)$dias_internacion < 1) {
-    ref_aviso("Marcó ESTUVO INTERNADO = SI pero faltan los días de internación. La referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-}
-
-$resumen_anamnesis        = ref_txt('resumen_anamnesis');
-$especificacion_hallazgos = ref_txt('especificacion_hallazgos');
-$tratamiento_ref          = ref_txt('tratamiento_ref');
-$observaciones_ref        = ref_txt('observaciones_ref');
-
-$idconsentimiento          = ref_id('idconsentimiento', 1);
-$idmotivo_referencia       = ref_id('idmotivo_referencia', 5);
-$idestablecimiento_salud_r = ref_id('idestablecimiento_salud_r', 0);
-$idespecialidad_medica     = ref_id('idespecialidad_medica', 46);
-
-if ($idestablecimiento_salud_r <= 0 || !cr_fila($link, "SELECT idestablecimiento_salud FROM establecimiento_salud WHERE idestablecimiento_salud = ?", 'i', array($idestablecimiento_salud_r))) {
-    ref_aviso("Falta seleccionar el ESTABLECIMIENTO RECEPTOR de la lista. La referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-}
-
-// Exámenes complementarios marcados
-$examenes = array();
-if (isset($_POST['idexamen_complementario']) && is_array($_POST['idexamen_complementario'])) {
-    foreach ($_POST['idexamen_complementario'] as $v) {
-        $v = (int)$v;
-        if ($v > 0 && !in_array($v, $examenes, true)
-            && cr_fila($link, "SELECT idexamen_complementario FROM examen_complementario WHERE idexamen_complementario = ?", 'i', array($v))) {
-            $examenes[] = $v;
-        }
-    }
-}
-
-// Discapacidad
-$idtipo_discapacidad  = ref_id('idtipo_discapacidad');
-$idnivel_discapacidad = ref_id('idnivel_discapacidad');
-if ($discapacidad === 'SI' && (
-        !cr_fila($link, "SELECT idtipo_discapacidad_cf FROM tipo_discapacidad_cf WHERE idtipo_discapacidad_cf = ?", 'i', array($idtipo_discapacidad)) ||
-        !cr_fila($link, "SELECT idnivel_discapacidad_cf FROM nivel_discapacidad_cf WHERE idnivel_discapacidad_cf = ?", 'i', array($idnivel_discapacidad)))) {
-    ref_aviso("Marcó PERSONA CON DISCAPACIDAD = SI pero falta el tipo o el nivel de discapacidad. La referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-}
-
-// -------------------------------------------------------------------------
-// 4. Diagnósticos presuntivos: el 1 es obligatorio; 2 y 3 opcionales, pero si tienen texto deben tener CIE-10.
-//    El CIE-10 debe corresponder al sexo y edad del paciente (comun/inc_cie10.php).
-// -------------------------------------------------------------------------
-$diagnosticos = (isset($_POST['diagnostico_presuntivo']) && is_array($_POST['diagnostico_presuntivo'])) ? $_POST['diagnostico_presuntivo'] : array();
-$patologias   = (isset($_POST['idpatologia']) && is_array($_POST['idpatologia'])) ? $_POST['idpatologia'] : array();
-
-$claves = array_unique(array_merge(array_keys($diagnosticos), array_keys($patologias)));
-$claves = array_filter($claves, function ($k) { return is_numeric($k) && (int)$k >= 0; });
-sort($claves);
-
-$filas_dx = array();
-foreach ($claves as $clave) {
-    $clave  = (int)$clave;
-    $texto  = isset($diagnosticos[$clave]) ? mb_strtoupper(trim((string)$diagnosticos[$clave]), 'UTF-8') : '';
-    $id_pat = isset($patologias[$clave]) ? (int)$patologias[$clave] : 0;
-
-    if ($texto === '' && $id_pat <= 0) {
-        continue; // fila vacía (permitido en 2 y 3)
-    }
-    if ($id_pat <= 0) {
-        if ($clave === 0) {
-            continue; // se reporta abajo como falta del diagnóstico principal
-        }
-        ref_aviso("El diagnóstico " . ($clave + 1) . " tiene texto pero no tiene CIE-10 seleccionado de la lista.\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-    }
-    $pat = cr_fila($link, "SELECT idpatologia, patologia, cie FROM patologia WHERE idpatologia = ?", 'i', array($id_pat));
-    if (!$pat) {
-        ref_aviso("El CIE-10 del diagnóstico " . ($clave + 1) . " no es válido.\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-    }
-    // Misma edad con la que se abrió el formulario (la que usó el buscador), para que el resultado sea idéntico
-    $motivo = cie10_motivo_restriccion($pat['cie'], $idgenero, $ctx['edad']);
-    if ($motivo !== '') {
-        ref_aviso("El diagnóstico " . ($clave + 1) . " (" . $pat['patologia'] . " - " . $pat['cie'] . ") no corresponde a este paciente.\n"
-                . $motivo . "\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-    }
-    $filas_dx[$clave] = array('texto' => $texto, 'id' => $id_pat);
-}
-
-if (!isset($filas_dx[0])) {
-    ref_aviso("Falta el CIE-10 del diagnóstico principal (diagnóstico 1).\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-}
-
-// -------------------------------------------------------------------------
-// 5. Adjunto: se valida ANTES de guardar (se mueve al final, si todo salió bien)
-// -------------------------------------------------------------------------
-$adjunto = null;
-if (isset($_FILES['archivo_referencia_pdf']) && $_FILES['archivo_referencia_pdf']['error'] !== UPLOAD_ERR_NO_FILE) {
-    $f = $_FILES['archivo_referencia_pdf'];
-    $limite_mb = cr_limite_adjunto_mb();
-    if ($f['error'] === UPLOAD_ERR_INI_SIZE || $f['error'] === UPLOAD_ERR_FORM_SIZE) {
-        ref_aviso("Los archivos adjuntos superan el tamaño máximo permitido ($limite_mb MB).\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-    }
-    if ($f['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
-        error_log("[referencia] error de subida " . $f['error'] . " usuario=$idusuario_ss");
-        ref_aviso("El archivo adjunto no llegó completo (posible corte de conexión).\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-    }
-    if ((int)$f['size'] > cr_limite_adjunto()) {
-        ref_aviso("Los archivos adjuntos suman " . round($f['size'] / 1048576, 1) . " MB y el máximo permitido es $limite_mb MB.\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-    }
-    if (file_get_contents($f['tmp_name'], false, null, 0, 5) !== '%PDF-') {
-        ref_aviso("El archivo adjunto no es un PDF válido.\nLa referencia NO se registró.$MSG_ATRAS", 'Aviso del Sistema', true);
-    }
-    $adjunto = $f['tmp_name'];
-}
+extract(ref_leer_formulario($link, $idgenero, $ctx['edad'], $MSG_ATRAS, true));
 
 // -------------------------------------------------------------------------
 // 6. Doble registro: misma atención, paciente, usuario, receptor y especialidad,
@@ -318,11 +166,13 @@ try {
     }
     cr_ejecutar($link,
         "INSERT INTO signo_vital_psafci (idatencion_psafci, idnombre, edad, frec_cardiaca, peso, talla, frec_respiratoria, presion_arterial,
-                presion_arterial_d, temperatura, saturacion, imc, glascow, alergia, descripcion_alergia, fecha_registro, hora_registro, idusuario)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        'ii' . 'sssssss' . 'ssssss' . 'ss' . 'i',
+                presion_arterial_d, temperatura, saturacion, imc, glascow, alergia, descripcion_alergia, fecha_registro, hora_registro, idusuario,
+                idreferencia_hc, origen_ref)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REF')",
+        'ii' . 'sssssss' . 'ssssss' . 'ss' . 'i' . 'i',
         array($idatencion_psafci, $idnombre_integrante_ss, (string)$edad, $frec_cardiaca, $peso, $talla, $frec_respiratoria, $presion_arterial,
-              $presion_arterial_d, $temperatura, $saturacion, $imc, $glascow, $alergia, $descripcion_alergia, $fecha, $hora, $idusuario_ss));
+              $presion_arterial_d, $temperatura, $saturacion, $imc, $glascow, $alergia, $descripcion_alergia, $fecha, $hora, $idusuario_ss,
+              $idreferencia_hc));
 
     // 7.4 Exámenes complementarios
     foreach ($examenes as $idexamen_complementario_i) {
