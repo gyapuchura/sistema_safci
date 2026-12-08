@@ -179,7 +179,7 @@ $f_finalizacion = isset($fecha_f[2]) ? $fecha_f[2].'/'.$fecha_f[1].'/'.$fecha_f[
     $sql.=" departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud, estado_referencia.estado_referencia,  ";
     $sql.=" especialidad_medica.especialidad_medica, referencia_hc.fecha_registro, referencia_hc.hora_registro, referencia_hc.idusuario, red_salud.red_salud, referencia_hc.idestablecimiento_receptor, referencia_hc.idestado_referencia, establecimiento_salud.codigo_establecimiento, ";
     $sql.=" ne.nivel_establecimiento, nombre.ci, nombre.fecha_nac, g.genero, atc.telefono_paciente, nac.nacion, a.idrepeticion, tc.tipo_consulta, de.de_ts, vc.via_comunicacion, ta.tipo_atencion, t_ref.tiempo_ts, te_est.tipo_establecimiento, cap.captacion_ts, en.en_ts, referencia_hc.discapacidad, referencia_hc.idatencion_psafci, ";
-    $sql.=" referencia_hc.iddepartamento, referencia_hc.idmunicipio, referencia_hc.idestablecimiento_salud, referencia_hc.idusuario, referencia_hc.atencion_sitio, referencia_hc.idtipo_teleinterconsulta ";
+    $sql.=" referencia_hc.iddepartamento, referencia_hc.idmunicipio, referencia_hc.idestablecimiento_salud, referencia_hc.idusuario, referencia_hc.atencion_sitio, referencia_hc.idtipo_teleinterconsulta, tti.tipo_teleinterconsulta ";
     
     $sql.=" FROM referencia_hc ";
     $sql.=" INNER JOIN nombre ON referencia_hc.idnombre = nombre.idnombre ";
@@ -202,6 +202,7 @@ $f_finalizacion = isset($fecha_f[2]) ? $fecha_f[2].'/'.$fecha_f[1].'/'.$fecha_f[
     $sql.=" LEFT JOIN tipo_atencion ta ON a.idtipo_atencion = ta.idtipo_atencion ";
     $sql.=" LEFT JOIN captacion_ts cap ON atc.idcaptacion_ts = cap.idcaptacion_ts ";
     $sql.=" LEFT JOIN tiempo_ts t_ref ON referencia_hc.idtiempo_ts = t_ref.idtiempo_ts ";
+    $sql.=" LEFT JOIN tipo_teleinterconsulta tti ON referencia_hc.idtipo_teleinterconsulta = tti.idtipo_teleinterconsulta ";
     
     // AQUÍ ESTÁ LA NUEVA MAGIA DEL FILTRO: Buscar eventos de Ida o de Vuelta dentro del mes
     $sql.=" WHERE (
@@ -222,13 +223,12 @@ $f_finalizacion = isset($fecha_f[2]) ? $fecha_f[2].'/'.$fecha_f[1].'/'.$fecha_f[
         while ($field = mysqli_fetch_field($result)){
         } do {
             // --- INICIO: EXTRACCIÓN OPTIMIZADA (SIN BUCLES SQL) ---
-            $txt_tipo_tele = "S/D";
-            $id_tele_int = isset($row[39]) ? $row[39] : '';
-            switch ($id_tele_int) {
-                case '1': $txt_tipo_tele = "Telediagnóstico Médico"; break;
-                case '2': $txt_tipo_tele = "Telediscusión"; break;
-                case '3': $txt_tipo_tele = "Teleemergencia"; break;
-                default:  $txt_tipo_tele = "No Aplica"; break;
+            // Tipo de teleinterconsulta: nombre leído de la tabla tipo_teleinterconsulta (1 = NINGUNO -> "No Aplica")
+            $id_tele_int = isset($row[39]) ? (string)$row[39] : '';
+            if ($id_tele_int === '' || $id_tele_int === '0' || $id_tele_int === '1' || empty($row[40])) {
+                $txt_tipo_tele = "No Aplica";
+            } else {
+                $txt_tipo_tele = mb_convert_case(trim($row[40]), MB_CASE_TITLE, 'UTF-8');
             }
 
             $atencion_sitio = isset($row[38]) ? trim(strtoupper($row[38])) : "NO";
