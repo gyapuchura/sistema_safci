@@ -299,9 +299,9 @@ $sql_extra = "
     SELECT
         SUM(CASE WHEN a.idrepeticion = '1' THEN 1 ELSE 0 END) as nuevo,
         SUM(CASE WHEN a.idrepeticion = '2' THEN 1 ELSE 0 END) as seguimiento,
-        SUM(CASE WHEN r.idtipo_teleinterconsulta = '1' THEN 1 ELSE 0 END) as t_diag,
-        SUM(CASE WHEN r.idtipo_teleinterconsulta = '2' THEN 1 ELSE 0 END) as t_disc,
-        SUM(CASE WHEN r.idtipo_teleinterconsulta = '3' THEN 1 ELSE 0 END) as t_emer
+        SUM(CASE WHEN r.idtipo_teleinterconsulta = '2' THEN 1 ELSE 0 END) as t_diag,
+        SUM(CASE WHEN r.idtipo_teleinterconsulta = '3' THEN 1 ELSE 0 END) as t_disc,
+        SUM(CASE WHEN r.idtipo_teleinterconsulta = '4' THEN 1 ELSE 0 END) as t_emer
     FROM referencia_hc r
     LEFT JOIN atencion_psafci a ON r.idatencion_psafci = a.idatencion_psafci
     WHERE r.fecha_registro BETWEEN '$inicio' AND '$finalizacion' $filtro_depto
@@ -931,7 +931,7 @@ foreach ($perfil_bloques as $k => $b) {
             let capa0 = 'satelite'; // por defecto Satélite; luego se recuerda la capa que elija el usuario en su navegador
             try { const g = localStorage.getItem('tm_capa_mapa'); if (g && (capasBase[g] || g === 'plano')) capa0 = g; } catch (e) {}
             if (!hayTiles) capa0 = 'plano';
-            const opac = { relieve: 0.82, satelite: 0.65, claro: 0.88, plano: 1 };
+            const opac = { relieve: 0.95, satelite: 0.9, claro: 0.97, plano: 1 }; // el mapa se mantiene visible aunque el cursor salga
             let series = [];
             if (hayTiles) series.push({ type: 'tiledwebmap', id: 'capa-fondo', provider: capasBase[capa0 === 'plano' ? 'claro' : capa0], visible: capa0 !== 'plano', showInLegend: false, enableMouseTracking: false });
             series.push({ type: 'map', id: 'capa-base', name: 'Carga Térmica', mapData: mapaBolivia, allAreas: true, data: heatData, joinBy: ['hc-key', 'hc-key'],
@@ -954,7 +954,7 @@ foreach ($perfil_bloques as $k => $b) {
                 colorAxis: { min: 0, minColor: '#e9eefb', maxColor: '#4e73df' },
                 legend: { enabled: true, align: 'right', verticalAlign: 'top', floating: true, layout: 'horizontal', y: 52, x: -12, backgroundColor: 'rgba(255,255,255,0.85)', borderRadius: 12, padding: 8, symbolWidth: 130,
                     title: { text: 'Casos', style: { fontSize: '11px', fontWeight: '500', color: '#5a5c69' } } },
-                plotOptions: { series: { cursor: 'pointer', point: { events: { click: function () {
+                plotOptions: { series: { cursor: 'pointer', states: { inactive: { opacity: 1 } }, point: { events: { click: function () {
                     if (this.idDepto) { document.getElementById('inp-depto').value = this.name.toUpperCase(); document.getElementById('val-iddepartamento').value = this.idDepto; document.getElementById('form-filtros').submit(); }
                 } } } } },
                 tooltip: { useHTML: true, formatter: function () {
