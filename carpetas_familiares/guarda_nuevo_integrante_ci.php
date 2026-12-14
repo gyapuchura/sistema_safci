@@ -1,6 +1,11 @@
 <?php include("../cabf.php");?>
 <?php include("../inc.config.php");?>
+<?php include("../comun/inc_persona.php");?>
 <?php
+/**
+ * Agrega a la carpeta familiar activa una persona YA REGISTRADA (tabla nombre), elegida en
+ * persona_encontrada_icf.php -> valida_cedula_cf.php (paso 2) -> agregar_persona_cf.php.
+ */
 date_default_timezone_set('America/La_Paz');
 
 $fecha 	 = date("Y-m-d");
@@ -11,108 +16,52 @@ $idusuario_ss  = $_SESSION['idusuario_ss'];
 $idnombre_ss   = $_SESSION['idnombre_ss'];
 $perfil_ss     = $_SESSION['perfil_ss'];
 
-$idcarpeta_familiar_ss  = $_SESSION['idcarpeta_familiar_ss'];
-$idnombre_persona_ss = $_SESSION['idnombre_persona_ss'];
+$idcarpeta_familiar_ss = isset($_SESSION['idcarpeta_familiar_ss']) ? (int)$_SESSION['idcarpeta_familiar_ss'] : 0;
+$idnombre_persona_ss   = isset($_SESSION['idnombre_persona_ss']) ? (int)$_SESSION['idnombre_persona_ss'] : 0;
 
 /*********** ENVIO DATOS DEL PÀCIENTE *************/
 
-$idnombre_persona = $_POST['idnombre_persona'];
-$fecha_nac        = $_POST['fecha_nac'];
-$idparentesco     = $_POST['idparentesco'];
-$idnacion         = $_POST['idnacion'];
+$idnombre_persona = isset($_POST['idnombre_persona']) ? (int)$_POST['idnombre_persona'] : 0;
+$idparentesco     = isset($_POST['idparentesco']) ? (int)$_POST['idparentesco'] : 0;
+$idnacion         = isset($_POST['idnacion']) ? (int)$_POST['idnacion'] : 0;
 
-$fecha_nacimiento = $fecha_nac;
-$dia=date("d");
-$mes=date("m");
-$ano=date("Y");    
-$dianaz=date("d",strtotime($fecha_nacimiento));
-$mesnaz=date("m",strtotime($fecha_nacimiento));
-$anonaz=date("Y",strtotime($fecha_nacimiento));         
-if (($mesnaz == $mes) && ($dianaz > $dia)) {
-$ano=($ano-1); }      
-if ($mesnaz > $mes) {
-$ano=($ano-1);} 
+// Solo la persona elegida en la búsqueda (valida_cedula_cf.php), para la carpeta activa
+if ($idcarpeta_familiar_ss <= 0 || $idnombre_persona <= 0 || $idnombre_persona !== $idnombre_persona_ss
+    || $idparentesco <= 0 || $idnacion <= 0) {
+    header("Location:integrantes_cf.php?e=exp#buscar");
+    exit();
+}
 
-$edad = ($ano-$anonaz);  
+// La fecha de nacimiento se toma del registro de la persona (no del formulario)
+$row_n = per_fila($link, "SELECT fecha_nac FROM nombre WHERE idnombre = ?", 'i', array($idnombre_persona));
+if (!$row_n) {
+    header("Location:integrantes_cf.php?e=exp#buscar");
+    exit();
+}
 
-if ($edad <= 4) {
-$idgrupo_etareo_cf = '1';
-} else {
-if ($edad <= 9) {
-$idgrupo_etareo_cf = '2';
-} else {
-if ($edad <= 14) {
-    $idgrupo_etareo_cf = '3';
-} else { 
-    if ($edad <= 19) {
-    $idgrupo_etareo_cf = '4';
-} else { 
-    if ($edad <= 24) {
-        $idgrupo_etareo_cf = '5';
-    } else { 
-        if ($edad <= 29) {
-            $idgrupo_etareo_cf = '6';
-        } else { 
-            if ($edad <= 34) {
-                $idgrupo_etareo_cf = '7';
-            } else { 
-                if ($edad <= 39) {
-                    $idgrupo_etareo_cf = '8';
-                } else { 
-                    if ($edad <= 44) {
-                        $idgrupo_etareo_cf = '9';
-                    } else { 
-                        if ($edad <= 49) {
-                            $idgrupo_etareo_cf = '10';
-                        } else { 
-                            if ($edad <= 54) {
-                                $idgrupo_etareo_cf = '11';
-                            } else { 
-                                if ($edad <= 59) {
-                                    $idgrupo_etareo_cf = '12';
-                                } else { 
-                                    if ($edad <= 64) {
-                                        $idgrupo_etareo_cf = '13';
-                                    } else { 
-                                        if ($edad <= 69) {
-                                            $idgrupo_etareo_cf = '14';
-                                        } else { 
-                                            if ($edad <= 74) {
-                                                $idgrupo_etareo_cf = '15';
-                                            } else { 
-                                                if ($edad <= 79) {
-                                                    $idgrupo_etareo_cf = '16';
-                                                } else { 
-                                                    if ($edad <= 84) {
-                                                        $idgrupo_etareo_cf = '17';
-                                                    } else { 
-                                                        if ($edad <= 89) {
-                                                            $idgrupo_etareo_cf = '18';
-                                                        } else { 
-                                                            if ($edad <= 94) {
-                                                                $idgrupo_etareo_cf = '19';
-                                                            } else { 
-                                                                if ($edad >= 95) {
-                                                                    $idgrupo_etareo_cf = '20';
-                                                                } else { 
-}}}}} }}}}} }}}}} }}}}}
+$edad = per_edad($row_n['fecha_nac']);
+$edad = ($edad === '') ? 0 : (int)$edad;
+
+// Grupo etáreo: 0-4 -> 1, 5-9 -> 2, ... 90-94 -> 19, 95 o más -> 20
+$idgrupo_etareo_cf = (string)max(1, min(20, intdiv(max(0, $edad), 5) + 1));
 
 /*********** Crear registros para integrante de la familia (BEGIN) *************/
 
-$sql_p =" SELECT idintegrante_cf FROM integrante_cf WHERE idnombre='$idnombre_persona' AND idcarpeta_familiar='$idcarpeta_familiar_ss'";
-$result_p=mysqli_query($link,$sql_p);
-if ($row_p=mysqli_fetch_array($result_p)) 
-{
+if (per_fila($link, "SELECT idintegrante_cf FROM integrante_cf WHERE idnombre = ? AND idcarpeta_familiar = ? LIMIT 1",
+             'ii', array($idnombre_persona, $idcarpeta_familiar_ss))) {
 
-header("Location:mensaje_ci_existe_cf.php");
+    header("Location:mensaje_ci_existe_cf.php");
 
 } else {
 
-    $sql2 = " INSERT INTO integrante_cf (idcarpeta_familiar, idnombre, edad, idgrupo_etareo_cf, idparentesco, idnacion, fecha_registro, hora_registro, idusuario) ";
-    $sql2.= " VALUES ('$idcarpeta_familiar_ss','$idnombre_persona','$edad','$idgrupo_etareo_cf','$idparentesco','$idnacion','$fecha','$hora','$idusuario_ss') ";
-    $result2 = mysqli_query($link,$sql2);   
+    per_ejecutar($link,
+        "INSERT INTO integrante_cf (idcarpeta_familiar, idnombre, edad, idgrupo_etareo_cf, idparentesco, idnacion, fecha_registro, hora_registro, idusuario)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        'iiisiissi',
+        array($idcarpeta_familiar_ss, $idnombre_persona, $edad, $idgrupo_etareo_cf, $idparentesco, $idnacion, $fecha, $hora, (int)$idusuario_ss));
 
-header("Location:integrantes_cf.php");
+    unset($_SESSION['idnombre_persona_ss']);   // no se puede volver a enviar el mismo formulario
+    header("Location:integrantes_cf.php");
 }
 /*********** Crear registros para integrante de la familia (END) *************/
 ?>

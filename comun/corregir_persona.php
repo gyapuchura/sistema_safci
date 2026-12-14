@@ -3,6 +3,7 @@
  * Guarda la corrección de datos personales desde las ventanas de corrección (respuesta JSON):
  *   produccion_servicios/persona_encontrada_hc.php  (token tipo 'hc')
  *   carpetas_familiares/persona_encontrada.php      (token tipo 'cf')
+ *   carpetas_familiares/persona_encontrada_icf.php  (token tipo 'icf': agregar integrante a la carpeta)
  * Solo acepta personas que pertenecen a la búsqueda del token (b).
  * Estados: ok | sin_cambios | error | advertencia (el usuario puede continuar)
  *          | bloqueado (convierte a una persona con carpeta/atenciones en otra: no se guarda;
@@ -25,7 +26,7 @@ if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST')
     responder(array('estado' => 'error', 'errores' => array('Solicitud no válida.')));
 }
 
-$modulos  = array('hc' => 'historias_clinicas', 'cf' => 'carpetas_familiares');
+$modulos  = array('hc' => 'historias_clinicas', 'cf' => 'carpetas_familiares', 'icf' => 'carpetas_familiares');
 $ctx      = per_token_leer(isset($_POST['b']) ? (string)$_POST['b'] : '');
 $idnombre = isset($_POST['idnombre']) ? (int)$_POST['idnombre'] : 0;
 if (!per_token_permite($ctx, $idnombre) || !isset($ctx['tipo'], $modulos[$ctx['tipo']])) {

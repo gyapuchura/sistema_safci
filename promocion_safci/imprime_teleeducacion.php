@@ -42,10 +42,15 @@ $tipo_txt = mb_strtoupper($tipo['nombre']);
 $color = preg_match('/^#[0-9a-fA-F]{6}$/', $tipo['color_hex']) ? $tipo['color_hex'] : '#4e73df';   // mismo color del formulario
 $color_suave = 'rgba(' . hexdec(substr($color, 1, 2)) . ', ' . hexdec(substr($color, 3, 2)) . ', ' . hexdec(substr($color, 5, 2)) . ', .14)';
 $responsable = mb_strtoupper(trim($t['nombre'] . ' ' . $t['paterno'] . ' ' . $t['materno']));
+// Nivel de telesalud de quien registró, guardado en la sesión ('' si el catálogo aún no está instalado)
+$nivel_txt = te_niveles_activos($link) ? te_nivel_nombre($link, isset($t['idnivel_telesalud']) ? $t['idnivel_telesalud'] : null) : '';
 
 // Filas de asistentes: los grupos activos del tipo y los que tienen datos en esta sesión (encabezados agrupan)
 $filas = te_filas_grupos($cat, $idt, true, array_keys($t['grupos']));
 $n_generos = count($cat['generos']);
+// Filas por detalle (caja, especialidad) de esta sesión: [idgrupo => [fila de te_filas_reporte, ...]]
+$filas_det = [];
+foreach (te_filas_reporte($cat, $idt, $t['detalle']) as $fd) { $filas_det[$fd['idgrupo']][] = $fd; }
 $cantidad = function ($idgrupo, $idgenero) use ($t) { return isset($t['grupos'][$idgrupo][$idgenero]) ? (int)$t['grupos'][$idgrupo][$idgenero] : 0; };
 // Total por género en texto: "8 M · 12 F"
 $partes_genero = [];
@@ -120,7 +125,7 @@ if ((is_dir($PNG_TEMP_DIR) || @mkdir($PNG_TEMP_DIR)) && is_writable($PNG_TEMP_DI
         <p style="font-size: 12px; margin: 6px 0 0;"><a href="#" id="btn_descargar_pdf" class="no-print" onclick="descargarPDF(); return false;">DESCARGAR EN PDF</a>
           <span class="no-print"> · </span><a href="#" class="no-print" onclick="window.print(); return false;">IMPRIMIR</a></p>
       </td>
-      <td width="177" style="text-align: center"><img src="../implementacion_safci/logo_safci_doc.png" width="116" height="84" alt=""/></td>
+      <td width="177" style="text-align: center"><img src="../img/logo_telesalud.png" width="84" height="84" alt="Telesalud"/></td>
     </tr>
     <tr>
       <td colspan="3">
@@ -142,6 +147,12 @@ if ((is_dir($PNG_TEMP_DIR) || @mkdir($PNG_TEMP_DIR)) && is_writable($PNG_TEMP_DI
               <td style="text-align: right;">ESTABLECIMIENTO DE SALUD:</td>
               <td colspan="3"><?php echo $h(mb_strtoupper($t['establecimiento_salud'])); ?></td>
             </tr>
+            <?php if ($nivel_txt !== '') { ?>
+            <tr>
+              <td style="text-align: right;">NIVEL DE TELESALUD:</td>
+              <td colspan="3"><b><?php echo $h($nivel_txt); ?></b></td>
+            </tr>
+            <?php } ?>
           </tbody>
         </table>
       </td>
@@ -184,6 +195,17 @@ if ((is_dir($PNG_TEMP_DIR) || @mkdir($PNG_TEMP_DIR)) && is_writable($PNG_TEMP_DI
           <tbody>
           <?php foreach ($filas as $f) { $g = $f['g'];
               if ($f['nivel'] === 'encabezado') { ?><tr class="grupo"><td colspan="<?php echo 2 + $n_generos; ?>"><?php echo $h(mb_strtoupper($g['nombre'])); ?></td></tr><?php continue; }
+              // Perfiles del buscador (sección 2) sin datos: no se imprimen
+              if ($g['captura'] === 'LISTA' && empty($t['grupos'][$g['id']])) { continue; }
+              // Grupos con detalle (caja, especialidad): una fila por cada detalle registrado
+              if (te_requiere_detalle($cat, $g['id']) && !empty($filas_det[$g['id']])) {
+                  foreach ($filas_det[$g['id']] as $fd) { ?>
+            <tr class="<?php echo $f['nivel'] === 'sub' ? 'sub' : ''; ?>">
+              <td><?php echo $h(($f['nivel'] === 'sub' ? $g['nombre'] : mb_strtoupper($g['nombre'])) . ' › ' . $fd['detalle']); ?></td>
+              <?php foreach ($fd['porg'] as $c) { ?><td class="n"><?php echo $c; ?></td><?php } ?>
+              <td class="n"><b><?php echo $fd['total']; ?></b></td>
+            </tr>
+              <?php } continue; }
               $suma = 0; foreach (array_keys($cat['generos']) as $idg) { $suma += $cantidad($g['id'], $idg); } ?>
             <tr class="<?php echo trim(($f['nivel'] === 'sub' ? 'sub ' : '') . ($suma === 0 ? 'cero' : '')); ?>">
               <td><?php echo $h($f['nivel'] === 'sub' ? $g['nombre'] : mb_strtoupper($g['nombre'])); ?></td>

@@ -1,4 +1,4 @@
-<?php include("../inc.config.php"); ?>
+<?php include("../inc.config.php"); ?><?php include("../comun/inc_sello.php"); /* sello vigente en la fecha de cada documento */ ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	= date("Ymd");
@@ -43,9 +43,10 @@ $row_n=mysqli_fetch_array($result_n);
 
 ?>
 <!doctype html>
-<html>
+<html lang="es" translate="no">
 <head>
 <meta charset="UTF-8">
+<meta name="google" content="notranslate">
 <title>FORMULARIO DE REFERENCIA - D7</title>
 <style>
   /****** impresión por defecto en tamaño carta: la tabla de 902px se escala para entrar en el ancho de la hoja ****/
@@ -98,7 +99,7 @@ $row_n=mysqli_fetch_array($result_n);
               <?php
                 /****** sello del establecimiento que refiere (consulta aparte por si aún no existe la columna sello_eess) ****/
                 $sello_eess = '';
-                $result_sl = @mysqli_query($link," SELECT sello_eess FROM establecimiento_salud WHERE idestablecimiento_salud='$row_ref[4]' AND sello_eess<>'' LIMIT 1 ");
+                $result_sl = false; $sello_eess = sello_vigente($link, 'EESS', $row_ref[4], trim($row_ref[23].' '.$row_ref[24]));   // el de la fecha de la referencia
                 if ($result_sl && $row_sl = mysqli_fetch_array($result_sl)) {
                   $sello_eess = $row_sl[0];
                 }
@@ -556,7 +557,7 @@ $row_n=mysqli_fetch_array($result_n);
               <?php
                 /****** sello y firma del médico que envía al paciente (consulta aparte por si aún no existe la columna url_sello) ****/
                 $sello_env = '';
-                $result_se = @mysqli_query($link," SELECT url_sello FROM personal WHERE idusuario='$row_ref[25]' AND url_sello<>'' LIMIT 1 ");
+                $result_se = false; $sello_env = sello_vigente($link, 'PERSONAL', $row_ref[25], trim($row_ref[23].' '.$row_ref[24]));   // el de la fecha de la referencia
                 if ($result_se && $row_se = mysqli_fetch_array($result_se)) {
                   $sello_env = $row_se[0];
                 }
@@ -701,7 +702,7 @@ $row_n=mysqli_fetch_array($result_n);
               <?php
                 /****** sello y firma del médico responsable del establecimiento receptor (consulta aparte por si aún no existe la columna url_sello) ****/
                 $sello_med = '';
-                $result_sm = ($idusuario_receptor != '') ? @mysqli_query($link," SELECT url_sello FROM personal WHERE idusuario='$idusuario_receptor' AND url_sello<>'' LIMIT 1 ") : false;
+                $result_sm = false; $sello_med = ($idusuario_receptor != '') ? sello_vigente($link, 'PERSONAL', $idusuario_receptor, trim($row_pc[5].' '.$row_pc[6])) : '';   // el de la fecha de admisión
                 if ($result_sm && $row_sm = mysqli_fetch_array($result_sm)) {
                   $sello_med = $row_sm[0];
                 }

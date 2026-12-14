@@ -35,6 +35,8 @@ $avisos_error = [
     'duracion'       => 'Indique la duración en horas y minutos (minutos de 0 a 59), entre 1 minuto y 24 horas.',
     'asistentes'     => 'Registre al menos 1 participante; los asistentes deben ser números enteros.',
     'recursos'       => 'Seleccione al menos un recurso usado.',
+    'detalle'        => 'Elija el perfil, la especialidad o la caja de cada fila que tiene participantes.',
+    'duplicado'      => 'Un mismo perfil, especialidad o caja se registró dos veces. Deje una sola fila por cada uno.',
     'datos'          => 'Faltan datos de la actividad o alguna opción no es válida.',
     'guardar'        => 'No se pudo guardar la sesión. Intente nuevamente.',
     'eliminar'       => 'No se pudo eliminar la sesión. Intente nuevamente.',
@@ -51,10 +53,18 @@ if (isset($_GET['editar']) && $lugar) {
     elseif (!te_editable($editar, $idusuario_ss)) { $aviso_error = $avisos_error['fuera_de_plazo']; $editar = null; }
 }
 // Valores para precargar el formulario (modo modificación)
+// Nivel de telesalud (datos laborales): al registrar se copia en la sesión; al modificar se muestra el de la sesión
+$nivel_ver = ''; $nivel_falta = false;
+if ($lugar && te_niveles_activos($link)) {
+    $nivel_us = nt_nivel_usuario($link, $idusuario_ss);
+    if ($editar && isset($editar['idnivel_telesalud'])) { $nivel_ver = te_nivel_nombre($link, $editar['idnivel_telesalud']); }
+    elseif ($nivel_us['id'] !== null) { $nivel_ver = $nivel_us['nombre']; }
+    $nivel_falta = $nivel_us['telesalud'] && $nivel_us['id'] === null;
+}
 $ed_tipo = $editar ? (int)$editar['idtipo_teleeducacion'] : 0;
 $ed_val  = function ($campo) use ($editar) { return $editar ? (int)$editar[$campo] : 0; };
 $ed_num  = function ($idgrupo, $idgenero) use ($editar) {
-    return $editar && !empty($editar['grupos'][$idgrupo][$idgenero]) ? (string)$editar['grupos'][$idgrupo][$idgenero] : '';
+    return $editar && !empty($editar['detalle'][$idgrupo][0][$idgenero]) ? (string)$editar['detalle'][$idgrupo][0][$idgenero] : '';
 };
 
 // Sesiones registradas en el municipio del usuario
@@ -90,6 +100,9 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
     <link href="../vendor/fontawesome-free/css/all.min.css" rel="stylesheet" type="text/css">
     <link href="../css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../vendor/datatables/dataTables.bootstrap4.min.css" rel="stylesheet">
+    <!-- Buscador de perfiles, especialidades y cajas (Select2, copia local) -->
+    <link href="../vendor/select2/css/select2.min.css" rel="stylesheet">
+    <link href="../vendor/select2/css/select2-bootstrap4.min.css" rel="stylesheet">
 
     <style>
         .badge-warning { background-color: #f6c23e !important; color: #3a3b45 !important; border: 1px solid white;}
@@ -107,6 +120,16 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
         .asterisco-req { color: #e74a3b; font-size: 1.1em; font-weight: bold; }
         .acciones-tabla { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
         .acciones-tabla form { margin: 0; }
+        /* Filas agregadas con el buscador (perfiles, especialidades, cajas) */
+        .te-fila-lista td:first-child { padding-left: 1.5rem; }
+        .te-fila-lista .te-celda-sel { display: flex; align-items: center; gap: 6px; }
+        .te-fila-lista .te-celda-sel > div { flex: 1 1 auto; min-width: 0; }
+        .te-fila-lista .select2-container { width: 100% !important; }
+        .te-fila-lista.caja-invalida .select2-selection { border: 2px solid #dc3545 !important; }
+        .te-quitar { color: #e74a3b; padding: 2px 8px; }
+        .te-quitar:hover { color: #be2617; }
+        .te-agregar { font-weight: 700; }
+        .te-lista-vacia td { color: #858796; font-size: .85rem; font-style: italic; }
     </style>
 </head>
 
@@ -130,9 +153,18 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
                                 <h2 class="text-primary">REGISTRO DE TELEEDUCACIÓN</h2>
                                 <?php if ($lugar) { ?>
                                 <h6 class="text-secondary"><?php echo $h(mb_strtoupper($lugar['establecimiento_salud'])); ?> · <?php echo $h(mb_strtoupper((string)$lugar['municipio'])); ?></h6>
+                                <?php if ($nivel_ver !== '') { ?>
+                                <h6 class="text-secondary mb-0">NIVEL DE TELESALUD: <span class="badge badge-primary"><?php echo $h($nivel_ver); ?></span></h6>
+                                <?php } ?>
                                 <?php } ?>
                                 <hr>
                                 </div>
+                                <?php if ($lugar && $nivel_falta) { ?>
+                                <div class="alert alert-warning text-center" role="status"><i class="fas fa-info-circle"></i>
+                                    Usted es PERSONAL TELESALUD pero aún no registró su nivel (Tele 1, Tele 2, Tele 3 o Coordinación Departamental).
+                                    Sus sesiones se contarán como "<?php echo $h(TE_SIN_NIVEL); ?>" hasta que lo complete.
+                                    <a href="../recursos_humanos/datos_laborales_individual.php" class="alert-link">Completar datos laborales</a></div>
+                                <?php } ?>
 
                                 <?php if ($aviso_ok !== '') { ?>
                                 <div class="alert alert-success text-center" role="status"><i class="fas fa-check-circle"></i> <?php echo $h($aviso_ok); ?> <b><?php echo $h($aviso_cod); ?></b></div>
@@ -278,8 +310,76 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
                                                     }
                                                     return $html;
                                                 };
+                                                // ---- Filas agregadas con el buscador (grupos LISTA, cajas, especialidades) ----
+                                                // Datos guardados de la sesión que se modifica: [idgrupo => [iddetalle => [idgenero => n]]]
+                                                $det_datos = $es_bloque ? $editar['detalle'] : [];
+                                                // Opciones del buscador de un conjunto de grupos: [[etiqueta optgroup | '', [[clave, texto], ...]], ...]
+                                                // Solo activas, más las ya guardadas en la sesión que se modifica ("sin especificar" = registros anteriores)
+                                                $opciones = function ($grupos) use ($cat, $det_datos) {
+                                                    $sueltos = []; $con_detalle = [];
+                                                    foreach ($grupos as $g) {
+                                                        $gid = $g['id']; $guardados = isset($det_datos[$gid]) ? $det_datos[$gid] : [];
+                                                        if (te_requiere_detalle($cat, $gid)) {
+                                                            $ops = [];
+                                                            foreach ($g['detalles'] as $did) {
+                                                                if ($cat['detalles'][$did]['activo'] || isset($guardados[$did])) { $ops[] = [$gid . ':' . $did, $cat['detalles'][$did]['nombre']]; }
+                                                            }
+                                                            if (isset($guardados[0])) { $ops[] = [$gid . ':0', $g['nombre'] . ' (sin especificar)']; }
+                                                            if ($ops) { $con_detalle[] = [$g['nombre'], $ops]; }
+                                                        } else {
+                                                            $sueltos[] = [$gid . ':0', $g['nombre']];
+                                                        }
+                                                    }
+                                                    $out = [];
+                                                    if ($sueltos) { $out[] = [count($con_detalle) ? 'Perfiles profesionales' : '', $sueltos]; }
+                                                    return array_merge($out, $con_detalle);
+                                                };
+                                                // Fila del buscador: [buscador + quitar] [cantidad por género]
+                                                $fila_lista = function ($n, $ops, $clave_sel, $porg, $placeholder) use ($cat, $h) {
+                                                    $sel = '<select name="lista[' . $n . '][clave]" class="form-control te-sel" data-placeholder="' . $h($placeholder) . '"><option value=""></option>';
+                                                    foreach ($ops as $grupo) {
+                                                        if ($grupo[0] !== '') { $sel .= '<optgroup label="' . $h($grupo[0]) . '">'; }
+                                                        foreach ($grupo[1] as $o) { $sel .= '<option value="' . $h($o[0]) . '"' . ($o[0] === $clave_sel ? ' selected' : '') . '>' . $h($o[1]) . '</option>'; }
+                                                        if ($grupo[0] !== '') { $sel .= '</optgroup>'; }
+                                                    }
+                                                    $sel .= '</select>';
+                                                    $html = '<tr class="te-fila-lista"><td class="text-left"><div class="te-celda-sel"><div>' . $sel . '</div>'
+                                                        . '<button type="button" class="btn btn-link btn-sm te-quitar" title="Quitar fila" aria-label="Quitar fila"><i class="fas fa-times"></i></button></div></td>';
+                                                    foreach ($cat['generos'] as $idg => $gen) {
+                                                        $clase = $gen === 'MASCULINO' ? 'input-masc' : ($gen === 'FEMENINO' ? 'input-fem' : '');
+                                                        $v = isset($porg[$idg]) && (int)$porg[$idg] > 0 ? (string)(int)$porg[$idg] : '';
+                                                        $html .= '<td><input type="number" name="lista[' . $n . '][n][' . $idg . ']" data-genero="' . $idg . '" class="form-control form-control-sm text-center te-num ' . $clase . '" min="0" step="1" value="' . $v . '"></td>';
+                                                    }
+                                                    return $html . '</tr>';
+                                                };
+                                                // Filas ya guardadas de un conjunto de grupos (modo modificación), con índices únicos en el formulario
+                                                $filas_guardadas = function ($grupos, $ops, $placeholder) use ($det_datos, $fila_lista, &$n_lista) {
+                                                    $html = '';
+                                                    foreach ($grupos as $g) {
+                                                        if (empty($det_datos[$g['id']])) { continue; }
+                                                        foreach ($det_datos[$g['id']] as $did => $porg) { $html .= $fila_lista($n_lista++, $ops, $g['id'] . ':' . $did, $porg, $placeholder); }
+                                                    }
+                                                    return $html;
+                                                };
+                                                if (!isset($n_lista)) { $n_lista = 0; }
+
+                                                // Grupos del buscador (sección 2: captura LISTA) y filas fijas de la tabla (sin los LISTA)
+                                                $grupos_lista = [];
+                                                $filas_tabla = [];
+                                                foreach ($filas as $f) {
+                                                    if ($f['nivel'] !== 'encabezado' && $f['g']['captura'] === 'LISTA') { $grupos_lista[] = $f['g']; continue; }
+                                                    $filas_tabla[] = $f;
+                                                }
+                                                // Un encabezado que se quedó sin subgrupos no se muestra
+                                                foreach ($filas_tabla as $i => $f) {
+                                                    if ($f['nivel'] === 'encabezado' && (!isset($filas_tabla[$i + 1]) || $filas_tabla[$i + 1]['nivel'] !== 'sub')) { unset($filas_tabla[$i]); }
+                                                }
+                                                $filas_tabla = array_values($filas_tabla);
+                                                $filas = $filas_tabla;
+
                                                 // Dos columnas solo si el tipo lo pide y no tiene encabezados
-                                                $dos_columnas = $tp['columnas'] >= 2 && !array_filter($filas, function ($f) { return $f['nivel'] === 'encabezado'; });
+                                                $dos_columnas = $tp['columnas'] >= 2 && !$grupos_lista
+                                                    && !array_filter($filas, function ($f) use ($cat) { return $f['nivel'] === 'encabezado' || te_requiere_detalle($cat, $f['g']['id']); });
                                                 ?>
                                                 <?php if ($dos_columnas) { list($izq, $der) = array_pad(array_chunk($filas, (int)ceil(count($filas) / 2)), 2, []); ?>
                                                 <div class="table-responsive caja-asistentes mb-4">
@@ -316,6 +416,25 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
                                                             <tr class="bg-light">
                                                                 <td colspan="<?php echo 1 + count($cat['generos']); ?>" class="text-left font-weight-bold text-<?php echo $color; ?>"><i class="fas fa-users"></i> <?php echo $h(mb_strtoupper($g['nombre'])); ?></td>
                                                             </tr>
+                                                            <?php } elseif (te_requiere_detalle($cat, $g['id'])) {
+                                                                // Grupo con detalle obligatorio (p. ej. Cajas): se despliega en filas, una por caja elegida
+                                                                $ops_det = $opciones([$g]); $id_dest = 'lista_' . $idt . '_' . $g['id'];
+                                                                $guardadas = $filas_guardadas([$g], $ops_det, 'Escriba para buscar…'); ?>
+                                                            <tr class="<?php echo $f['nivel'] === 'sub' ? 'fila-subdivision' : ''; ?>">
+                                                                <td class="text-left <?php echo $f['nivel'] === 'sub' ? 'pl-4 text-secondary' : 'text-' . $color; ?> font-weight-bold">
+                                                                    <i class="fas <?php echo $f['nivel'] === 'sub' ? 'fa-angle-right fa-sm' : 'fa-user'; ?>"></i> <?php echo $h($f['nivel'] === 'sub' ? $g['nombre'] : mb_strtoupper($g['nombre'])); ?>
+                                                                    <small class="text-muted font-weight-normal">(indique cuál)</small>
+                                                                </td>
+                                                                <td colspan="<?php echo count($cat['generos']); ?>" class="align-middle">
+                                                                    <button type="button" class="btn btn-outline-<?php echo $color; ?> btn-sm te-agregar" data-destino="<?php echo $id_dest; ?>">
+                                                                        <i class="fas fa-plus"></i> Agregar <?php echo $h(mb_strtolower(preg_replace('/s$/u', '', $g['nombre']))); ?>
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        </tbody>
+                                                        <tbody class="te-lista" id="<?php echo $id_dest; ?>"><?php echo $guardadas; ?></tbody>
+                                                        <template id="<?php echo $id_dest; ?>_plantilla"><?php echo $fila_lista('__N__', $ops_det, '', [], 'Escriba para buscar…'); ?></template>
+                                                        <tbody>
                                                             <?php } elseif ($f['nivel'] === 'sub') { ?>
                                                             <tr class="fila-subdivision">
                                                                 <td class="text-left pl-4 font-weight-bold text-secondary"><i class="fas fa-angle-right fa-sm"></i> <?php echo $h($g['nombre']); ?></td><?php echo $celdas($g); ?>
@@ -329,6 +448,29 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
                                                         </tbody>
                                                     </table>
                                                 </div>
+                                                <?php } ?>
+
+                                                <?php if ($grupos_lista) {
+                                                    // ---- SECCIÓN CON BUSCADOR: especialistas (por especialidad) y demás perfiles profesionales ----
+                                                    $ops_lista = $opciones($grupos_lista); $id_dest = 'lista_' . $idt . '_perfiles';
+                                                    $guardadas = $filas_guardadas($grupos_lista, $ops_lista, 'Escriba el perfil o la especialidad…');
+                                                    if ($guardadas === '') { $guardadas = $fila_lista($n_lista++, $ops_lista, '', [], 'Escriba el perfil o la especialidad…'); } ?>
+                                                <div class="table-responsive shadow-sm rounded mb-2 caja-asistentes">
+                                                    <table class="table table-bordered table-sm text-center mb-0 text-dark tabla-asistentes">
+                                                        <thead class="text-<?php echo $color; ?> border-bottom-<?php echo $color; ?>">
+                                                            <tr>
+                                                                <th class="text-left align-middle" style="width: 70%;"><i class="fas fa-user-md"></i> OTROS PERFILES PROFESIONALES
+                                                                    <small class="text-muted font-weight-normal d-block">Especialistas (por especialidad), residentes, enfermería, psicología y demás: escriba para buscar.</small></th>
+                                                                <?php foreach ($cat['generos'] as $gen) { ?><th class="align-middle" style="width: <?php echo round(30 / max(1, count($cat['generos']))); ?>%;"><?php echo $h($gen); ?></th><?php } ?>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody class="te-lista" id="<?php echo $id_dest; ?>"><?php echo $guardadas; ?></tbody>
+                                                    </table>
+                                                </div>
+                                                <template id="<?php echo $id_dest; ?>_plantilla"><?php echo $fila_lista('__N__', $ops_lista, '', [], 'Escriba el perfil o la especialidad…'); ?></template>
+                                                <button type="button" class="btn btn-outline-<?php echo $color; ?> btn-sm te-agregar mb-4" data-destino="<?php echo $id_dest; ?>">
+                                                    <i class="fas fa-plus"></i> Agregar perfil o especialidad
+                                                </button>
                                                 <?php } ?>
                                             </div>
                                             <?php } ?>
@@ -507,6 +649,8 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
     <script src="../js/sb-admin-2.min.js"></script>
     <script src="../vendor/datatables/jquery.dataTables.min.js"></script>
     <script src="../vendor/datatables/dataTables.bootstrap4.min.js"></script>
+    <script src="../vendor/select2/js/select2.min.js"></script>
+    <script src="../vendor/select2/js/i18n/es.js"></script>
 
     <script>
     $(function () {
@@ -617,6 +761,15 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
                 if ($b.attr('data-recursos') === 'SI' && $b.find('.chk-medio:checked').length === 0) {
                     marcar($b.find('.caja-recursos')[0], 'caja-invalida', 'Seleccione al menos un recurso usado.');
                 }
+                // Filas del buscador con participantes pero sin perfil / especialidad / caja elegida
+                var sinElegir = $b.find('tr.te-fila-lista').filter(function () {
+                    var n = 0; $(this).find('.te-num').each(function () { n += valorEntero(this); });
+                    return n > 0 && $(this).find('select.te-sel').val() === '';
+                });
+                if (sinElegir.length) {
+                    sinElegir.each(function () { marcar(this, 'caja-invalida', ''); });
+                    errores.push('Elija el perfil, la especialidad o la caja de cada fila que tiene participantes.');
+                }
                 var malos = $b.find('.te-num').filter(function () { return $.trim(this.value) !== '' && !/^\d+$/.test($.trim(this.value)); });
                 if (malos.length) {
                     malos.each(function () { marcar(this, 'is-invalid', ''); });
@@ -651,6 +804,57 @@ $tipos_form = te_opciones($cat['tipos'], $ed_tipo);
             ];
             $('#resumen-conf').html($.map(filas, function (f) { return '<tr>' + $('<th class="bg-light">').text(f[0]).prop('outerHTML') + $('<td>').text(f[1]).prop('outerHTML') + '</tr>'; }).join(''));
         }
+
+        // ===================== BUSCADOR DE PERFILES / ESPECIALIDADES / CAJAS =====================
+        // Búsqueda sin tildes ni mayúsculas, también por el nombre del grupo ("especialistas" muestra todas las especialidades)
+        function normalizar(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+        function buscar(params, data) {
+            var t = normalizar($.trim(params.term || ''));
+            if (t === '') { return data; }
+            if (data.children && data.children.length) {
+                var grupoCoincide = normalizar(data.text).indexOf(t) > -1;
+                var hijos = $.grep(data.children, function (c) { return grupoCoincide || normalizar(c.text).indexOf(t) > -1; });
+                if (!hijos.length) { return null; }
+                var copia = $.extend({}, data, true); copia.children = hijos; return copia;
+            }
+            return normalizar(data.text).indexOf(t) > -1 ? data : null;
+        }
+        function iniciarBuscador(sel) {
+            if (!$.fn.select2) { return; }   // sin la librería queda el desplegable normal (funciona igual)
+            $(sel).select2({ theme: 'bootstrap4', width: '100%', language: 'es', allowClear: true,
+                placeholder: sel.getAttribute('data-placeholder') || 'Escriba para buscar…', matcher: buscar });
+        }
+        // Una opción elegida en una fila no se puede elegir en otra fila de la misma sección
+        function bloquearRepetidos($tbody) {
+            var elegidos = $tbody.find('select.te-sel').map(function () { return this.value; }).get();
+            $tbody.find('select.te-sel').each(function () {
+                var propio = this.value;
+                $(this).find('option').each(function () { this.disabled = this.value !== '' && this.value !== propio && elegidos.indexOf(this.value) > -1; });
+            });
+        }
+        var nFila = 1000;   // índices de filas nuevas (las guardadas usan 0, 1, 2...)
+        $form.find('tbody.te-lista select.te-sel').each(function () { iniciarBuscador(this); });
+        $form.find('tbody.te-lista').each(function () { bloquearRepetidos($(this)); });
+
+        $form.on('click', '.te-agregar', function () {
+            var id = this.getAttribute('data-destino'), plantilla = document.getElementById(id + '_plantilla'), $tbody = $('#' + id);
+            if (!plantilla || !$tbody.length) { return; }
+            var $fila = $(plantilla.innerHTML.replace(/__N__/g, String(nFila++)));
+            $tbody.append($fila);
+            var sel = $fila.find('select.te-sel')[0];
+            iniciarBuscador(sel); bloquearRepetidos($tbody);
+            if ($.fn.select2) { $(sel).select2('open'); } else { sel.focus(); }
+        });
+        $form.on('click', '.te-quitar', function () {
+            var $fila = $(this).closest('tr'), $tbody = $fila.closest('tbody');
+            var $sel = $fila.find('select.te-sel');
+            if ($.fn.select2 && $sel.data('select2')) { $sel.select2('destroy'); }
+            $fila.remove(); bloquearRepetidos($tbody); actualizarTotales();
+        });
+        $form.on('change', 'select.te-sel', function () {
+            bloquearRepetidos($(this).closest('tbody'));
+            if (this.value !== '') { $(this).closest('tr').removeClass('caja-invalida'); }
+        });
 
         $('#tipo_teleeducacion').on('change', function () { mostrarBloque(true); });
         $form.on('input change', '.te-num', actualizarTotales);

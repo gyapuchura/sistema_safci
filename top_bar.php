@@ -1,3 +1,19 @@
+<style>
+.topbar .topbar-banner{
+    flex:1 1 auto;
+    min-width:0;
+    max-width:100%;
+    max-height:50px;
+    width:auto;
+    height:auto;
+    object-fit:contain;
+    object-position:left center;
+}
+@media (max-width:576px){
+    .topbar .topbar-banner{ max-height:34px; }
+    .topbar #sidebarToggleTop{ margin-right:.5rem !important; }
+}
+</style>
 <nav class="navbar navbar-expand navbar-light bg-white topbar mb-4 static-top shadow">
 <!-- Sidebar Toggle (Topbar) -->
 <form class="form-inline">
@@ -7,7 +23,7 @@
 </form>
 
 <!-- Topbar Search -->
-<img src="../img/banner_medisafci.png" class="img-fluid">
+<img src="../img/banner_medisafci.png" class="topbar-banner" alt="SISTEMA MEDI-APS">
 
 <!-- Topbar Navbar -->
 <ul class="navbar-nav ml-auto">

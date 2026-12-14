@@ -515,8 +515,12 @@ ALTER TABLE pregunta_encuesta ADD FOREIGN KEY (idtema_encuesta) REFERENCES tema_
 
 ALTER TABLE item_senal_cancer ADD FOREIGN KEY (idseccion_encuesta) REFERENCES seccion_encuesta (idseccion_encuesta);
 
+ALTER TABLE nombre_correccion ADD FOREIGN KEY (idnombre) REFERENCES nombre (idnombre);
+ALTER TABLE nombre_correccion ADD FOREIGN KEY (idusuario) REFERENCES usuarios (idusuario);
 ALTER TABLE nombre_correccion ADD FOREIGN KEY (idestablecimiento_salud) REFERENCES establecimiento_salud (idestablecimiento_salud);
 
+ALTER TABLE persona_ci_conflicto ADD FOREIGN KEY (idnombre_nuevo) REFERENCES nombre (idnombre);
 ALTER TABLE persona_ci_conflicto ADD FOREIGN KEY (idusuario) REFERENCES usuarios (idusuario);
+ALTER TABLE persona_ci_conflicto ADD FOREIGN KEY (idestablecimiento_salud) REFERENCES establecimiento_salud (idestablecimiento_salud);
 
 ALTER TABLE area_influencia ADD FOREIGN KEY (idmunicipio) REFERENCES municipios (idmunicipio);

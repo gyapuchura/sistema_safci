@@ -1,0 +1,9 @@
+# Scripts SQL de instalación: no se sirven por la web (se ejecutan en el servidor de base de datos).
+# Funciona en Apache 2.4 (Require) y 2.2 (Deny). Si el servidor no permite .htaccess, el index.html evita al menos el listado.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

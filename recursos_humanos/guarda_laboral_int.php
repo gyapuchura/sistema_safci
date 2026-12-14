@@ -37,8 +37,12 @@ $iddependencia = $_POST['iddependencia'];
 
     $iddato_laboral = mysqli_insert_id($link);
 
+//---------- Nivel de Telesalud (solo cargo PERSONAL TELESALUD; se asigna solo si la red es Coordinación Departamental) ------//
+    include_once("inc_nivel_telesalud.php");
+    nt_guardar_dato_laboral($link, $iddato_laboral, $idusuario_per, nt_resolver($link, $idcargo_organigrama, $idred_salud, isset($_POST['idnivel_telesalud']) && !is_array($_POST['idnivel_telesalud']) ? $_POST['idnivel_telesalud'] : ''));
+
 //---------- Actualizamos el registro personal   ------//
-    $sql3.= " UPDATE personal SET iddato_laboral='$iddato_laboral' WHERE idpersonal='$idpersonal_ss' ";
+    $sql3 = " UPDATE personal SET iddato_laboral='$iddato_laboral' WHERE idpersonal='$idpersonal_ss' ";
     $result3 = mysqli_query($link,$sql3);
 
     header("Location:mensaje_laboral_personal.php");

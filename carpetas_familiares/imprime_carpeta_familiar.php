@@ -40,19 +40,37 @@ $row_ar = mysqli_fetch_array($result_ar);
 <html>
 <head>
 <meta charset="utf-8">
-<title>Documento sin título</title>
+<title>Carpeta Familiar <?php echo $row_cf[1]; ?></title>
+<style>
+  /* el contenedor toma el ancho del formato (1200 px) para que el PDF no incluya márgenes de la ventana */
+  #formulario_cf { width: fit-content; margin: 0 auto; }
+  /* impresión directa (Ctrl+P): carta horizontal, cada página de la carpeta en hoja nueva */
+  @page { size: letter landscape; margin: 5mm; }
+  @media print {
+    body { margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .no-print { display: none; }
+    #formulario_cf { zoom: 0.85; }   /* 1200 px no entran en 269 mm sin reducir */
+    .hoja-cf + .hoja-cf { break-before: page; page-break-before: always; }
+    tr, img { break-inside: avoid; page-break-inside: avoid; }
+    tr.barra-titulo { break-after: avoid; page-break-after: avoid; }
+  }
+</style>
 </head>
 
 <body>
 
+<div id="formulario_cf">
+
 <!-------------- 1ra Pagina de la Carpeta Familiar ------------->
+<div class="hoja-cf">
 
 <table width="1200" border="0" align="center">
   <tbody>
     <tr>
       <td width="296" align="center"><img src="../implementacion_safci/mds_logo.jpg" width="200" height="100" alt=""/></td>
       <td width="586" align="center"><strong style="font-family: arial; font-size: 36px; color: #503B92;">CARPETA FAMILIAR</strong></br>
-      <strong style="font-family: arial; font-size: 24px; color: #503B92;"><?php echo $row_cf[1]; ?></strong></td>
+      <strong style="font-family: arial; font-size: 24px; color: #503B92;"><?php echo $row_cf[1]; ?></strong>
+      <p style="text-align: center; font-family: Arial; font-size: 12px; margin: 4px 0 0 0;"><a href="#" id="btn_descargar_pdf" class="no-print" onclick="descargarPDF(); return false;">DESCARGAR EN PDF</a></p></td>
       <td width="296" align="center"><img src="../implementacion_safci/logo_safci_doc.png" width="179" height="117" alt=""/></td>
     </tr>
     <tr>
@@ -282,7 +300,10 @@ $row_ar = mysqli_fetch_array($result_ar);
   </tbody>
 </table>
 
+</div>
+
 <!--------------- 2da pagina Carpeta Familiar ------------>
+<div class="hoja-cf">
 
 
 <table width="1200" border="0" align="center">
@@ -759,7 +780,10 @@ $row_ar = mysqli_fetch_array($result_ar);
   </tbody>
 </table>
 
+</div>
+
 <!------ 3ra pagina Carpeta Familiar  ---------->
+<div class="hoja-cf">
 
 <table width="1200" border="0" align="center">
   <tbody>
@@ -1414,6 +1438,10 @@ $row_ar = mysqli_fetch_array($result_ar);
   </tbody>
 </table>
 
+  </td>
+    </tr>
+  </tbody>
+
         <table width="1200" border="0">
           <tbody>
             <tr>
@@ -1494,7 +1522,10 @@ $row_ar = mysqli_fetch_array($result_ar);
           </tbody>
         </table>
 
+</div>
+
 <!--------------- 4ta pagina Carpeta Familiar ------------------>
+<div class="hoja-cf">
 
 <table width="1200" border="0" align="center">
   <tbody>
@@ -1840,5 +1871,126 @@ $row_ar = mysqli_fetch_array($result_ar);
 </table>
 
 
+</div>
+</div>
+
+<!----- descarga en PDF: se genera a partir de esta misma página (carta horizontal, paginado) ------>
+<script src="../js/modules/html2canvas.min.js"></script>
+<script src="../js/modules/jspdf.umd.min.js"></script>
+<script>
+/****** las filas que son solo títulos de sección (celdas con fondo morado) se marcan para no separarlas de la fila siguiente ****/
+(function () {
+  var filas = document.getElementById('formulario_cf').querySelectorAll('tr');
+  for (var i = 0; i < filas.length; i++) {
+    var c = filas[i].cells, titulos = 0;
+    for (var j = 0; j < c.length; j++)
+      if ((c[j].getAttribute('bgcolor') || '').toLowerCase() == '#503b92') titulos++;
+    if (c.length && titulos == c.length)
+      filas[i].classList.add('barra-titulo');
+  }
+})();
+
+/****** alturas (en px de pantalla, desde el inicio de la hoja) donde se puede cortar sin partir ninguna celda ****/
+function cortesPermitidos(hoja) {
+  var base = hoja.getBoundingClientRect().top;
+  var filas = hoja.querySelectorAll('tr');
+  var celdas = [], cortes = [];
+  for (var i = 0; i < filas.length; i++) {
+    var fila = filas[i];
+    //no se corta justo debajo de un título de sección, para que no quede solo al pie de la hoja
+    if (!fila.classList.contains('barra-titulo'))
+      cortes.push(fila.getBoundingClientRect().bottom - base);
+    for (var j = 0; j < fila.cells.length; j++) {
+      //las celdas que contienen otra tabla no cuentan: se puede cortar entre las filas de la tabla interna
+      if (fila.cells[j].querySelector('table')) continue;
+      var r = fila.cells[j].getBoundingClientRect();
+      celdas.push([r.top - base, r.bottom - base]);
+    }
+  }
+  return cortes.filter(function (y) {
+    return !celdas.some(function (c) { return c[0] < y - 1 && c[1] > y + 1; });
+  });
+}
+
+function descargarPDF() {
+  var boton = document.getElementById('btn_descargar_pdf');
+  if (boton.dataset.ocupado) return;
+  boton.dataset.ocupado = '1';
+  boton.textContent = 'GENERANDO PDF...';
+
+  var codigo = <?php echo json_encode((string)$row_cf[1]); ?>;
+  var hojas = document.querySelectorAll('#formulario_cf .hoja-cf');
+  //carta horizontal en mm; abajo queda espacio para el pie con el número de página
+  var anchoHoja = 279.4, altoHoja = 215.9, margen = 5, margenPie = 10;
+  var anchoUtil = anchoHoja - 2*margen, altoUtil = altoHoja - margen - margenPie;
+  var escala = 3;   //resolución de la captura, para que el texto se vea nítido
+  var pdf = new jspdf.jsPDF({ unit: 'mm', format: 'letter', orientation: 'landscape' });
+  var primera = true;
+
+  //cada página de la carpeta empieza en hoja nueva; si no entra en una hoja se parte por filas completas
+  function agregarHoja(hoja) {
+    var cortes = cortesPermitidos(hoja);
+    var anchoPx = hoja.getBoundingClientRect().width;
+    return html2canvas(hoja, {
+      scale: escala, useCORS: true, backgroundColor: '#ffffff',
+      onclone: function (doc) {
+        //el enlace se oculta sin quitarle su espacio, para no mover las alturas medidas
+        var enlaces = doc.querySelectorAll('a.no-print');
+        for (var i = 0; i < enlaces.length; i++) enlaces[i].style.visibility = 'hidden';
+      }
+    }).then(function (canvas) {
+      var altoTotal = canvas.height / escala;
+      var altoHojaPx = altoUtil * anchoPx / anchoUtil;   //alto de una hoja expresado en px del formato
+      var inicio = 0;
+      while (inicio < altoTotal - 1) {
+        var fin = Math.min(inicio + altoHojaPx, altoTotal);
+        if (fin < altoTotal) {
+          //se corta en la última fila completa que entra en la hoja
+          var validos = cortes.filter(function (y) { return y > inicio + 20 && y <= fin; });
+          if (validos.length) fin = validos[validos.length - 1];
+        }
+        var trozo = document.createElement('canvas');
+        trozo.width = canvas.width;
+        trozo.height = Math.round((fin - inicio) * escala);
+        var ctx = trozo.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, trozo.width, trozo.height);
+        ctx.drawImage(canvas, 0, Math.round(inicio * escala), canvas.width, trozo.height, 0, 0, canvas.width, trozo.height);
+
+        if (!primera) pdf.addPage('letter', 'landscape');
+        //PNG sin pérdida: el texto queda nítido
+        pdf.addImage(trozo, 'PNG', margen, margen, anchoUtil, (fin - inicio) * anchoUtil / anchoPx, undefined, 'FAST');
+        primera = false;
+        inicio = fin;
+      }
+    });
+  }
+
+  //las hojas se capturan una por una para no usar demasiada memoria
+  var cadena = Promise.resolve();
+  Array.prototype.forEach.call(hojas, function (hoja) {
+    cadena = cadena.then(function () { return agregarHoja(hoja); });
+  });
+
+  cadena.then(function () {
+    //paginado: el total recién se conoce al final
+    var total = pdf.getNumberOfPages();
+    for (var p = 1; p <= total; p++) {
+      pdf.setPage(p);
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(8);
+      pdf.setTextColor(80, 59, 146);
+      pdf.text('Carpeta Familiar ' + codigo, margen, altoHoja - 4);
+      pdf.text('Página ' + p + ' de ' + total, anchoHoja - margen, altoHoja - 4, { align: 'right' });
+    }
+    pdf.save('carpeta_familiar_<?php echo preg_replace('/[^A-Za-z0-9_-]/', '-', $row_cf[1]); ?>.pdf');
+  }).catch(function (e) {
+    alert('No se pudo generar el PDF: ' + e);
+  }).then(function () {
+    boton.textContent = 'DESCARGAR EN PDF';
+    delete boton.dataset.ocupado;
+  });
+}
+</script>
 </body>
 </html>

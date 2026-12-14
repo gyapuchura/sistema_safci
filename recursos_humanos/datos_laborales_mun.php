@@ -126,7 +126,7 @@ $row = mysqli_fetch_array($result);
                                             <td><?php echo $numerodos;?></td>
                                             <td><?php echo $row0[4];?></td>
                                             <td><?php echo $row0[5];?></td>
-                                            <td><?php echo $row0[6];?></td>
+                                            <td><?php echo $row0[6];?><?php include_once("inc_nivel_telesalud.php"); $nt_sig = nt_sigla_dato_laboral($link, $row0[0]); if ($nt_sig !== "") { ?><br><span class="badge badge-info">NIVEL: <?php echo htmlspecialchars($nt_sig, ENT_QUOTES, "UTF-8"); ?></span><?php } ?></td>
                                             <td><?php echo $row0[7];?></td>
                                             <td><?php echo $row0[3];?></td>
                                         </tr>
@@ -224,6 +224,7 @@ $row = mysqli_fetch_array($result);
     </select>
     </div>
 </div>
+<?php include_once("inc_nivel_telesalud.php"); nt_campo_formulario($link); ?>
 
 <div class="form-group row">
     <div class="col-sm-4">

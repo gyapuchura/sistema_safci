@@ -20,9 +20,10 @@ $row_n=mysqli_fetch_array($result_n);
         
 ?>
 <!doctype html>
-<html>
+<html lang="es" translate="no">
 <head>
 <meta charset="UTF-8">
+<meta name="google" content="notranslate">
 <title>HISTORIA CLINICA</title>
 <style>
   /****** impresión por defecto en tamaño carta ****/

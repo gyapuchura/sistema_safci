@@ -54,8 +54,12 @@
     @media (min-width: 768px) {
         .sidebar.toggled .sidebar-brand .sidebar-brand-icon { display: block; }
     }
+    /* Celular (barra angosta de 6.5rem): solo el escudo, centrado; la cápsula con el logo horizontal no cabe */
     @media (max-width: 767.98px) {
-        .sidebar .sidebar-brand .sidebar-brand-icon { display: block; }
+        .sidebar .sidebar-brand { height: auto; padding: 10px 4px !important; }
+        .sidebar .sidebar-brand .brand-logo-full { display: none !important; }
+        .sidebar .sidebar-brand .sidebar-brand-icon { display: block; margin: 0 auto; line-height: 0; }
+        .sidebar .sidebar-brand .sidebar-brand-icon img { width: 56px !important; height: 56px !important; box-shadow: 0 3px 10px rgba(10,30,90,.35); }
     }
 </style>
 <ul class="navbar-nav bg-gradient-primary sidebar sidebar-dark accordion" id="accordionSidebar">
@@ -678,6 +682,7 @@ while ($field_menu = mysqli_fetch_field($result_menu)){
             <a class="collapse-item" href="../telesalud/telesalud_dashboard.php">CENTRAL DE TELESALUD</a>
             <a class="collapse-item" href="../telesalud/teleinterconsultas.php">TELEMEDICINA</a>
             <a class="collapse-item" href="../telesalud/teleeducacion.php">TELEEDUCACIÓN</a>
+            <a class="collapse-item" href="../telesalud/telegerencia.php">TELEGERENCIA</a>
             <a class="collapse-item" href="../telesalud/extractostelesalud.php">EXTRACTOS</a>
 
         </div>

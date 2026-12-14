@@ -1,5 +1,6 @@
 <?php include("../cabf.php"); ?>
 <?php include("../inc.config.php"); ?>
+<?php include("../comun/inc_persona.php"); ?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	= date("Ymd");
@@ -16,7 +17,28 @@ $idcarpeta_familiar_ss = $_SESSION['idcarpeta_familiar_ss'];
 $sql_cf =" SELECT idcarpeta_familiar, codigo, familia, fecha_apertura FROM carpeta_familiar WHERE idcarpeta_familiar='$idcarpeta_familiar_ss' ";
 $result_cf=mysqli_query($link,$sql_cf);
 $row_cf=mysqli_fetch_array($result_cf);
-          
+
+// "REGISTRAR COMO NUEVO INTEGRANTE" desde persona_encontrada_icf.php (?b=token&nuevo=1):
+// el formulario AGREGAR INTEGRANTE se abre con lo que se buscó.
+$pre = array('ci' => '', 'complemento' => '', 'nombre' => '', 'paterno' => '', 'materno' => '', 'fecha_nac' => '');
+$pre_activo = false;
+if (isset($_GET['nuevo'], $_GET['b'])) {
+    $ctx_b = per_token_leer((string)$_GET['b']);
+    if ($ctx_b && isset($ctx_b['tipo']) && $ctx_b['tipo'] === 'icf' && (int)$ctx_b['idcarpeta_familiar'] === (int)$idcarpeta_familiar_ss) {
+        foreach ($pre as $k => $x) {
+            $pre[$k] = isset($ctx_b[$k]) ? (string)$ctx_b[$k] : '';
+        }
+        if (!empty($ctx_b['ci_no_encontrado'])) {
+            $pre['ci'] = (string)$ctx_b['ci_no_encontrado'];
+        }
+        if ($pre['ci'] === '0') {
+            $pre['ci'] = '';
+        }
+        $pre_activo = true;
+    }
+}
+$pre = array_map('per_h', $pre);
+
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -251,66 +273,94 @@ $row_cf=mysqli_fetch_array($result_cf);
          <!-------- DESCONSOLIDAR LISTA DE INTEGRANTES (End) ---------> 
  
      <!-------- INGRESA NUEVO INTEGRANTE DE LA FAMILIA (Begin) --------->   
-        <hr>    
-        <form name="HISTORIA_CLINICA" action="valida_cedula_cf.php" method="post">
-                <div class="card shadow mb-4">
-                    <div class="card-header py-3">
-                        <h6 class="m-0 font-weight-bold text-info">BUSCAR POR CÉDULA DE IDENTIDAD PARA AGREGAR:</h6>
-                    </div>
-                    <div class="card-body">
-                        <div class="form-group row">
-                            <div class="col-sm-3">
-                            <h6 class="text-info">NÚMERO DE CÉDULA:</h6>
-                            </div>
-                            <div class="col-sm-3">
-                           <input type="number" name="ci" id="ci" class="form-control">
-                            </div>
-                            <div class="col-sm-3">
-                            <button type="submit" class="btn btn-info">BUSCAR POR CÉDULA</button>
-                            </div>
-                            <div class="col-sm-3">
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                </form>
+        <hr>
+        <!-- Búsqueda única por cédula o por nombres y apellidos (comun/inc_persona.php, igual que en historias clínicas).
+             Resultado: persona_encontrada_icf.php (agregar a esta carpeta / ir a la lista / ver su carpeta) -->
+        <div id="buscar"></div>
+        <?php echo per_form_busqueda('valida_cedula_cf.php', 'BUSCAR PERSONA PARA AGREGAR A LA CARPETA', 'info'); ?>
 
-                <div class="card shadow mb-4">
+        <!-- Espera mientras se busca: círculo de carga sobre la página y botón deshabilitado -->
+        <style>
+            #esperaBusqueda { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 2000; background: rgba(255,255,255,.75);
+                              align-items: center; justify-content: center; flex-direction: column; }
+            #esperaBusqueda.activo { display: flex; }
+            #esperaBusqueda .spinner-border { width: 4rem; height: 4rem; border-width: .4rem; }
+        </style>
+        <div id="esperaBusqueda" role="status" aria-live="polite">
+            <div class="spinner-border text-info"></div>
+            <h5 class="text-info mt-3 mb-0">BUSCANDO PERSONA...</h5>
+            <small class="text-gray-600">Por favor espere</small>
+        </div>
+        <script>
+        (function () {
+            var espera = document.getElementById('esperaBusqueda');
+            document.querySelectorAll('form.busqueda-persona').forEach(function (f) {
+                var btn = f.querySelector('button[type="submit"]');
+                var textoBtn = btn ? btn.innerHTML : '';
+                // "submit" solo ocurre si el formulario pasó la validación (cédula o nombres + apellido)
+                f.addEventListener('submit', function (ev) {
+                    if (f.dataset.enviando === '1') { ev.preventDefault(); return; }   // evita doble clic
+                    f.dataset.enviando = '1';
+                    espera.classList.add('activo');
+                    if (btn) {
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm mr-1"></span> BUSCANDO...';
+                        // se deshabilita después de enviar, para no cancelar el envío
+                        setTimeout(function () { btn.disabled = true; }, 0);
+                    }
+                });
+                // Al volver con el botón "atrás" del navegador la página puede venir de caché: se quita la espera
+                window.addEventListener('pageshow', function () {
+                    espera.classList.remove('activo');
+                    f.dataset.enviando = '';
+                    if (btn) { btn.disabled = false; btn.innerHTML = textoBtn; }
+                });
+            });
+        })();
+        </script>
+
+                <div class="card shadow mb-4" id="agregar">
                     <div class="card-header py-3">
                         <h6 class="m-0 font-weight-bold text-info">AGREGAR INTEGRANTE:</h6>
                     </div>
                     <div class="card-body">
 
-                <form name="INTEGRANTE" action="guarda_nuevo_integrante.php" method="post">  
+                <?php if ($pre_activo) { ?>
+                <div class="alert alert-info py-2">
+                    <i class="fas fa-info-circle"></i> La persona buscada no está registrada (o no es ninguna de las encontradas).
+                    El formulario tiene los datos que se buscaron: complete o corrija los demás antes de registrar.
+                </div>
+                <?php } ?>
 
-                <div class="form-group row">                               
+                <form name="INTEGRANTE" action="guarda_nuevo_integrante.php" method="post">
+
+                <div class="form-group row">
                     <div class="col-sm-4">
                     <h6 class="text-info">PRIMER APELLIDO:</h6>
-                        <input type="text" class="form-control" 
-                        name="paterno" autofocus>                
+                        <input type="text" class="form-control"
+                        name="paterno" value="<?php echo $pre['paterno']; ?>" <?php if ($pre_activo) echo 'autofocus'; ?>>
                     </div>
                     <div class="col-sm-4">
                     <h6 class="text-info">SEGUNDO APELLIDO:</h6>
-                        <input type="text" class="form-control" 
-                        name="materno" required>                
+                        <input type="text" class="form-control"
+                        name="materno" value="<?php echo $pre['materno']; ?>" required>
                     </div>
                     <div class="col-sm-4">
                     <h6 class="text-info">NOMBRES:</h6>
-                        <input type="text" class="form-control" 
-                        name="nombre" required >                
+                        <input type="text" class="form-control"
+                        name="nombre" value="<?php echo $pre['nombre']; ?>" required >
                     </div>
                 </div>
 
-                <div class="form-group row">  
+                <div class="form-group row">
                     <div class="col-sm-3">
                     <h6 class="text-info">CÉDULA DE IDENTIDAD:</h6><h6 class="text-warning"> SI NO CUENTA ASIGNAR=0</h6>
-                        <input type="number" class="form-control" 
-                        name="ci" required >
+                        <input type="number" class="form-control"
+                        name="ci" value="<?php echo $pre['ci']; ?>" required >
                     </div>
                     <div class="col-sm-3">
                     <h6 class="text-info">COMPLEMENTO:</h6>
-                        <input type="text" class="form-control" 
-                        name="complemento" >                
+                        <input type="text" class="form-control"
+                        name="complemento" value="<?php echo $pre['complemento']; ?>" >
                     </div>
                     <div class="col-sm-3">
                     <h6 class="text-info">GÉNERO</h6>
@@ -334,7 +384,7 @@ $row_cf=mysqli_fetch_array($result_cf);
                     <div class="col-sm-3">
                     <h6 class="text-info">FECHA DE NACIMIENTO:</h6>
                         <input type="date"  class="form-control" 
-                            placeholder="ingresar fecha" name="fecha_nac" required>
+                            placeholder="ingresar fecha" name="fecha_nac" value="<?php echo $pre['fecha_nac']; ?>" required>
                     </div>      
                 </div>   
 

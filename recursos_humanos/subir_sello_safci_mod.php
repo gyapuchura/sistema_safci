@@ -1,5 +1,6 @@
 <?php include("../cabf.php");?>
 <?php include("../inc.config.php");?>
+<?php include("../comun/inc_sello.php");?>
 <?php
 
 date_default_timezone_set('America/La_Paz');
@@ -79,10 +80,8 @@ if (imagepng($imagen, '../'.$subir_archivo, 9)) {
     $stmt->execute();
     $stmt->close();
 
-    /****** se elimina el sello anterior para no acumular archivos ****/
-    if ($sello_anterior != '' && strpos($sello_anterior, $directorio) === 0 && is_file('../'.$sello_anterior)) {
-        unlink('../'.$sello_anterior);
-    }
+    /****** el sello anterior NO se borra: los documentos ya emitidos siguen mostrando el sello que tenían (sello_historial) ****/
+    sello_registrar($link, 'PERSONAL', $idusuario_ss, $subir_archivo, $idpersonal, $idusuario_ss);
 
     header("Location:".$volver."?sello=ok#sello");
 

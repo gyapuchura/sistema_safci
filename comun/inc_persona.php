@@ -10,12 +10,16 @@
  * Reglas:
  *   - Búsqueda por CI: devuelve TODAS las personas con ese número. Complemento y fecha de
  *     nacimiento solo ordenan/resaltan (los datos antiguos no son confiables como filtro).
+ * 
  *   - Formulario único (per_form_busqueda): cédula, o nombres + un apellido (un solo apellido se busca
  *     como primero y como segundo), o nombres + fecha de nacimiento si no tiene apellidos. Nombres
  *     "empieza con", apellidos completos; máximo PER_MAX_RESULTADOS. Si la cédula no existe y escribieron nombres, se busca por nombres.
+ * 
  *   - La tarjeta enlaza a la carpeta familiar más reciente de la persona.
+ * 
  *   - Complemento válido: 2 caracteres, un número y una letra en cualquier orden (1K, K1; "1-K" se guarda 1K).
  *     Lo demás (LP, CBBA, 0, SN, "-") no es complemento: si es un departamento se sugiere en EXPEDIDO.
+ * 
  *   - Corrección (per_revisar_cambio), comparando palabra por palabra: convertir la ficha en OTRA persona
  *     (ninguna palabra en común en los nombres, o los dos apellidos distintos) se BLOQUEA si está en una
  *     carpeta familiar o tiene atenciones, o si además cambia el CI por otro totalmente distinto; un
@@ -24,11 +28,14 @@
  *     "¿continuar?". Sin aviso: letras, completar/quitar un nombre, otro orden, apellidos intercambiados,
  *     nombre provisional (RN, BEBE...) -> real, asignar CI a quien tenía 0, corregir 1-2 dígitos, fecha y
  *     género. Nombre real -> provisional: no se permite. Todo cambio queda en nombre_correccion.
+ * 
  *   - Consultas preparadas sin depender de mysqlnd (no usa get_result).
+ * 
  *   - Paciente nuevo con una cédula que ya tiene otra persona (per_ncf_*): se permite si el médico confirma
  *     que es otra persona y sus datos no se parecen a ninguna registrada; queda en persona_ci_conflicto.
  *
- * SQL: base_datos/correccion_persona.sql, base_datos/persona_ci_conflicto.sql
+ *     SQL: base_datos/correccion_persona.sql, base_datos/persona_ci_conflicto.sql
+ * 
  */
 
 if (!defined('PER_TOKEN_TTL')) {

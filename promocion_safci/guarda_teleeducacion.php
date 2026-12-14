@@ -7,7 +7,9 @@ include("inc_teleeducacion.php");
 // GUARDA UNA SESIÓN DE TELEEDUCACIÓN (nueva o modificada)
 //   - El establecimiento sale del lugar de trabajo actual del usuario (no del formulario)
 //   - Todas las opciones se validan por id contra los catálogos de la base (activas, y del tipo elegido)
-//   - Asistentes: asistentes[idgrupo][idgenero] = cantidad, solo de los grupos del tipo elegido
+//   - Asistentes: asistentes[idgrupo][idgenero] = cantidad (filas fijas), solo de los grupos del tipo elegido;
+//     lista[i][clave] = "idgrupo:iddetalle" + lista[i][n][idgenero] (perfiles agregados con el buscador, cajas y especialidades)
+//   - Nivel de telesalud: se copia de los datos laborales de quien registra (se conserva al modificar)
 //   - Fecha de la sesión: solo del mes en curso (te_fecha_permitida), como los demás servicios de Telemedicina
 //   - Modificar: solo quien la registró y dentro del mes de registro (te_editable)
 //   - Cabecera, asistentes y recursos se guardan juntos en una transacción
@@ -84,15 +86,54 @@ $permitidos = te_grupos_captura($cat, $idtipo);
 if ($actual && (int)$actual['idtipo_teleeducacion'] === $idtipo) {
     foreach (array_keys($actual['grupos']) as $gid) { if (isset($cat['grupos'][$gid]) && $cat['grupos'][$gid]['idtipo'] === $idtipo && !$cat['grupos'][$gid]['hijos']) { $permitidos[] = $gid; } }
 }
-$enviados = isset($_POST['asistentes']) && is_array($_POST['asistentes']) ? $_POST['asistentes'] : [];
+$permitidos = array_values(array_unique($permitidos));
+// Cantidad enviada: entero >= 0 (vacío = 0); cualquier otra cosa es un error
+$cantidad = function ($v) {
+    $v = is_array($v) ? 'x' : trim((string)$v);
+    if ($v !== '' && !ctype_digit($v)) { te_volver(['error' => 'asistentes']); }
+    return min((int)$v, 99999);
+};
+// Filas a guardar: [idgrupo, iddetalle, idgenero, cantidad]
 $filas = []; $total = 0;
-foreach (array_unique($permitidos) as $gid) {
+
+// 5a. Filas fijas de la tabla: asistentes[idgrupo][idgenero] (grupos TABLA sin detalle obligatorio)
+$enviados = isset($_POST['asistentes']) && is_array($_POST['asistentes']) ? $_POST['asistentes'] : [];
+foreach ($permitidos as $gid) {
+    if ($cat['grupos'][$gid]['captura'] !== 'TABLA' || te_requiere_detalle($cat, $gid)) { continue; }
     foreach (array_keys($cat['generos']) as $idgenero) {
-        $v = isset($enviados[$gid][$idgenero]) && !is_array($enviados[$gid][$idgenero]) ? trim((string)$enviados[$gid][$idgenero]) : '';
-        if ($v !== '' && !ctype_digit($v)) { te_volver(['error' => 'asistentes']); }
-        $n = min((int)$v, 99999);
-        if ($n > 0) { $filas[] = [$gid, $idgenero, $n]; $total += $n; }
+        $n = $cantidad(isset($enviados[$gid][$idgenero]) ? $enviados[$gid][$idgenero] : '');
+        if ($n > 0) { $filas[] = [$gid, 0, $idgenero, $n]; $total += $n; }
     }
+}
+
+// 5b. Filas agregadas con el buscador: lista[i][clave] = "idgrupo:iddetalle", lista[i][n][idgenero] = cantidad
+//     (perfiles de la sección 2, especialidades y cajas). Cada perfil/caja/especialidad una sola vez.
+$lista = isset($_POST['lista']) && is_array($_POST['lista']) ? $_POST['lista'] : [];
+$vistas = [];
+foreach ($lista as $item) {
+    if (!is_array($item)) { te_volver(['error' => 'asistentes']); }
+    $clave = isset($item['clave']) && !is_array($item['clave']) ? trim((string)$item['clave']) : '';
+    $nums = isset($item['n']) && is_array($item['n']) ? $item['n'] : [];
+    $porg = [];
+    foreach (array_keys($cat['generos']) as $idgenero) { $porg[$idgenero] = $cantidad(isset($nums[$idgenero]) ? $nums[$idgenero] : ''); }
+    if ($clave === '') {
+        if (array_sum($porg) > 0) { te_volver(['error' => 'detalle']); }   // cantidades sin perfil / caja / especialidad
+        continue;
+    }
+    if (!preg_match('/^(\d+):(\d+)$/', $clave, $m)) { te_volver(['error' => 'datos']); }
+    $gid = (int)$m[1]; $did = (int)$m[2];
+    if (!in_array($gid, $permitidos, true)) { te_volver(['error' => 'datos']); }
+    $guardado = $actual && isset($actual['detalle'][$gid][$did]);   // al modificar se acepta lo ya registrado
+    if (te_requiere_detalle($cat, $gid)) {
+        $ok = $did > 0 ? (isset($cat['detalles'][$did]) && $cat['detalles'][$did]['idgrupo'] === $gid && ($cat['detalles'][$did]['activo'] || $guardado))
+                       : $guardado;
+    } else {
+        $ok = $did === 0 && $cat['grupos'][$gid]['captura'] === 'LISTA';
+    }
+    if (!$ok) { te_volver(['error' => 'datos']); }
+    if (isset($vistas[$clave])) { te_volver(['error' => 'duplicado']); }
+    $vistas[$clave] = true;
+    foreach ($porg as $idgenero => $n) { if ($n > 0) { $filas[] = [$gid, $did, $idgenero, $n]; $total += $n; } }
 }
 if ($total < 1) { te_volver(['error' => 'asistentes']); }
 
@@ -110,6 +151,8 @@ if ($tipo['requiere_recursos']) {
 
 // --- 7. Guardar en una transacción ---
 $dep = (int)$lugar['iddepartamento']; $mun = (int)$lugar['idmunicipio']; $est = (int)$lugar['idestablecimiento_salud'];
+// Nivel de telesalud actual (null si no es Personal Telesalud, no tiene nivel o aún no se instaló el catálogo)
+$nivel_usuario = te_niveles_activos($link) ? nt_nivel_usuario($link, $idusuario_ss)['id'] : null;
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 try {
@@ -143,10 +186,27 @@ try {
         $id = (int)mysqli_insert_id($link);
     }
 
-    $st = mysqli_prepare($link, "INSERT INTO teleeducacion_asistente (idteleeducacion, idgrupo_asistente_te, idgenero, cantidad) VALUES (?, ?, ?, ?)");
-    foreach ($filas as $fl) {
-        mysqli_stmt_bind_param($st, 'iiii', $id, $fl[0], $fl[1], $fl[2]);
+    // Nivel de telesalud de quien registra (datos laborales), copiado en la sesión.
+    // Solo se completa si la sesión aún no lo tiene: al modificar se conserva el nivel original.
+    if ($nivel_usuario !== null) {
+        $st = mysqli_prepare($link, "UPDATE teleeducacion SET idnivel_telesalud = ? WHERE idteleeducacion = ? AND idnivel_telesalud IS NULL");
+        mysqli_stmt_bind_param($st, 'ii', $nivel_usuario, $id);
         mysqli_stmt_execute($st);
+    }
+
+    if (te_detalle_disponible($link)) {
+        $st = mysqli_prepare($link, "INSERT INTO teleeducacion_asistente (idteleeducacion, idgrupo_asistente_te, idgrupo_detalle_te, idgenero, cantidad) VALUES (?, ?, ?, ?, ?)");
+        foreach ($filas as $fl) {
+            mysqli_stmt_bind_param($st, 'iiiii', $id, $fl[0], $fl[1], $fl[2], $fl[3]);
+            mysqli_stmt_execute($st);
+        }
+    } else {
+        // Sin el script de detalle: una fila por grupo y género (los detalles no existen todavía)
+        $st = mysqli_prepare($link, "INSERT INTO teleeducacion_asistente (idteleeducacion, idgrupo_asistente_te, idgenero, cantidad) VALUES (?, ?, ?, ?)");
+        foreach ($filas as $fl) {
+            mysqli_stmt_bind_param($st, 'iiii', $id, $fl[0], $fl[2], $fl[3]);
+            mysqli_stmt_execute($st);
+        }
     }
     if ($recursos) {
         $st = mysqli_prepare($link, "INSERT INTO teleeducacion_recurso (idteleeducacion, idrecurso_teleeducacion) VALUES (?, ?)");

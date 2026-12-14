@@ -1,4 +1,6 @@
 <?php
+// Funciones compartidas de nivel de telesalud y consultas protegidas (nt_q, nt_columna_existe)
+require_once __DIR__ . "/../recursos_humanos/inc_nivel_telesalud.php";
 // =========================================================================
 // TELEEDUCACIÓN: catálogos y reglas compartidas
 //   (formulario, guardado, eliminación, impresión, consolidado y Excel)
@@ -45,9 +47,22 @@ function te_catalogos($link) {
         $cat['grupos'][(int)$r['idgrupo_asistente_te']] = [
             'id' => (int)$r['idgrupo_asistente_te'], 'idtipo' => (int)$r['idtipo_teleeducacion'], 'idpadre' => $r['idgrupo_padre'] !== null ? (int)$r['idgrupo_padre'] : null,
             'nombre' => $r['grupo_asistente_te'], 'activo' => $r['activo'] === 'SI', 'hijos' => [],
+            // TABLA = fila fija del formulario; LISTA = se elige con el buscador (base_datos/teleeducacion_detalle.sql)
+            'captura' => (isset($r['captura']) && $r['captura'] === 'LISTA') ? 'LISTA' : 'TABLA',
+            'detalles' => [],   // ids de grupo_detalle_te (caja, especialidad): si tiene, el detalle es obligatorio
         ];
     }
     foreach ($cat['grupos'] as $id => $g) { if ($g['idpadre'] !== null && isset($cat['grupos'][$g['idpadre']])) { $cat['grupos'][$g['idpadre']]['hijos'][] = $id; } }
+    // Detalles de grupo (cajas de dependencia_institucion, especialidades de especialidad_medica)
+    $cat['detalles'] = [];
+    if (te_detalle_disponible($link)) {
+        foreach ($leer("SELECT * FROM grupo_detalle_te ORDER BY idgrupo_asistente_te, orden, detalle") as $r) {
+            $idg = (int)$r['idgrupo_asistente_te'];
+            if (!isset($cat['grupos'][$idg])) { continue; }
+            $cat['detalles'][(int)$r['idgrupo_detalle_te']] = ['id' => (int)$r['idgrupo_detalle_te'], 'idgrupo' => $idg, 'nombre' => trim($r['detalle']), 'activo' => $r['activo'] === 'SI'];
+            $cat['grupos'][$idg]['detalles'][] = (int)$r['idgrupo_detalle_te'];
+        }
+    }
     // Masculino primero y luego femenino, como el formulario original (genero: 1 FEMENINO, 2 MASCULINO)
     foreach ($leer("SELECT idgenero, genero FROM genero ORDER BY idgenero DESC") as $r) { $cat['generos'][(int)$r['idgenero']] = mb_strtoupper(trim($r['genero'])); }
     return $cat;
@@ -94,6 +109,85 @@ function te_grupos_captura($cat, $idtipo) {
     $ids = [];
     foreach (te_filas_grupos($cat, $idtipo) as $f) { if ($f['nivel'] !== 'encabezado') { $ids[] = $f['g']['id']; } }
     return $ids;
+}
+
+// =========================================================================
+// DETALLE DE PARTICIPANTES: caja (Médicos generales › Cajas) o especialidad (Especialistas)
+//   Los participantes se guardan por grupo + detalle + género (teleeducacion_asistente.idgrupo_detalle_te; 0 = sin detalle).
+//   Si base_datos/teleeducacion_detalle.sql aún no se ejecutó, todo funciona como antes (sin detalle, todo en tabla).
+// =========================================================================
+function te_detalle_disponible($link) {
+    static $ok = null;
+    if ($ok === null) {
+        $res = nt_q($link, "SHOW TABLES LIKE 'grupo_detalle_te'");
+        $ok = $res && mysqli_num_rows($res) > 0 && nt_columna_existe($link, 'teleeducacion_asistente', 'idgrupo_detalle_te');
+    }
+    return $ok;
+}
+
+// Columna del detalle para las consultas (o 0 si aún no existe)
+function te_col_detalle($link, $alias = 'a') {
+    return te_detalle_disponible($link) ? $alias . '.idgrupo_detalle_te' : '0';
+}
+
+// ¿El grupo obliga a elegir un detalle (caja, especialidad)?
+function te_requiere_detalle($cat, $idgrupo) {
+    return !empty($cat['grupos'][(int)$idgrupo]['detalles']);
+}
+
+// Partes del nombre de una fila: [encabezado ('' si no tiene), grupo, detalle ('' si no tiene)]
+function te_partes_fila($cat, $idgrupo, $iddetalle) {
+    $g = isset($cat['grupos'][(int)$idgrupo]) ? $cat['grupos'][(int)$idgrupo] : null;
+    if (!$g) { return ['', 'Grupo ' . (int)$idgrupo, '']; }
+    $enc = ($g['idpadre'] !== null && isset($cat['grupos'][$g['idpadre']])) ? $cat['grupos'][$g['idpadre']]['nombre'] : '';
+    $det = '';
+    if ((int)$iddetalle > 0) { $det = isset($cat['detalles'][(int)$iddetalle]) ? $cat['detalles'][(int)$iddetalle]['nombre'] : 'Detalle ' . (int)$iddetalle; }
+    elseif (te_requiere_detalle($cat, $idgrupo)) { $det = 'sin especificar'; }
+    return [$enc, $g['nombre'], $det];
+}
+
+// Nombre completo de una fila: "Médicos generales › Cajas › Caja Nacional de Salud", "Especialistas › CARDIOLOGÍA"
+function te_etiqueta($cat, $idgrupo, $iddetalle, $sep = ' › ') {
+    return implode($sep, array_filter(te_partes_fila($cat, $idgrupo, $iddetalle), 'strlen'));
+}
+
+// Filas para reportes y ficha de un tipo, en el orden del catálogo, a partir de $datos [idgrupo => [iddetalle => [idgenero => n]]]
+//   ['clave' => "idgrupo:iddetalle", 'idgrupo', 'iddetalle', 'enc', 'grupo', 'detalle', 'etiqueta', 'porg' => [idgenero => n], 'total']
+//   $incluir_vacios: también los grupos activos sin datos (los grupos con detalle sin datos salen como una sola fila)
+function te_filas_reporte($cat, $idtipo, $datos, $incluir_vacios = false) {
+    $out = [];
+    $fila = function ($idg, $idd, $porg_datos) use ($cat) {
+        $porg = []; $tot = 0;
+        foreach (array_keys($cat['generos']) as $gen) { $porg[$gen] = isset($porg_datos[$gen]) ? (int)$porg_datos[$gen] : 0; $tot += $porg[$gen]; }
+        list($enc, $gru, $det) = te_partes_fila($cat, $idg, $idd);
+        return ['clave' => $idg . ':' . $idd, 'idgrupo' => $idg, 'iddetalle' => $idd, 'enc' => $enc, 'grupo' => $gru, 'detalle' => $det,
+            'etiqueta' => te_etiqueta($cat, $idg, $idd), 'porg' => $porg, 'total' => $tot];
+    };
+    foreach (te_filas_grupos($cat, $idtipo, true, array_map('intval', array_keys($datos))) as $f) {
+        if ($f['nivel'] === 'encabezado') { continue; }
+        $idg = $f['g']['id'];
+        $dg = isset($datos[$idg]) ? $datos[$idg] : [];
+        if (te_requiere_detalle($cat, $idg) && $dg) {
+            // Detalles con datos, en el orden del catálogo; "sin especificar" (0) al final
+            $orden = array_flip($cat['grupos'][$idg]['detalles']);
+            $ids = array_keys($dg);
+            usort($ids, function ($a, $b) use ($orden) {
+                $oa = $a == 0 ? PHP_INT_MAX : (isset($orden[$a]) ? $orden[$a] : PHP_INT_MAX - 1);
+                $ob = $b == 0 ? PHP_INT_MAX : (isset($orden[$b]) ? $orden[$b] : PHP_INT_MAX - 1);
+                return $oa === $ob ? $a - $b : ($oa < $ob ? -1 : 1);
+            });
+            foreach ($ids as $idd) { $out[] = $fila($idg, (int)$idd, $dg[$idd]); }
+        } elseif ($dg || $incluir_vacios) {
+            $suma = [];
+            foreach ($dg as $porg) { foreach ($porg as $gen => $n) { $suma[$gen] = (isset($suma[$gen]) ? $suma[$gen] : 0) + $n; } }
+            $r = $fila($idg, 0, $suma);
+            if (!$dg && te_requiere_detalle($cat, $idg)) {   // grupo con detalle sin datos: se nombra solo el grupo
+                $r['detalle'] = ''; $r['etiqueta'] = implode(' › ', array_filter([$r['enc'], $r['grupo']], 'strlen'));
+            }
+            $out[] = $r;
+        }
+    }
+    return $out;
 }
 
 // Inicial del género para encabezados cortos (MASCULINO -> M)
@@ -153,12 +247,16 @@ function te_leer($link, $id) {
         WHERE t.idteleeducacion = '$id'");
     $t = $res ? mysqli_fetch_assoc($res) : null;
     if (!$t) { return null; }
-    $t['grupos'] = []; $t['por_genero'] = []; $t['recursos'] = [];
-    $res = mysqli_query($link, "SELECT idgrupo_asistente_te, idgenero, cantidad FROM teleeducacion_asistente WHERE idteleeducacion = '$id'");
+    // grupos   [idgrupo => [idgenero => cantidad]]                 (suma de todos sus detalles)
+    // detalle  [idgrupo => [iddetalle => [idgenero => cantidad]]]  (iddetalle 0 = sin detalle)
+    $t['grupos'] = []; $t['detalle'] = []; $t['por_genero'] = []; $t['recursos'] = [];
+    $res = mysqli_query($link, "SELECT a.idgrupo_asistente_te, " . te_col_detalle($link) . ", a.idgenero, a.cantidad FROM teleeducacion_asistente a WHERE a.idteleeducacion = '$id'");
     if ($res) {
         while ($r = mysqli_fetch_row($res)) {
-            $t['grupos'][(int)$r[0]][(int)$r[1]] = (int)$r[2];
-            $t['por_genero'][(int)$r[1]] = (isset($t['por_genero'][(int)$r[1]]) ? $t['por_genero'][(int)$r[1]] : 0) + (int)$r[2];
+            list($g, $d, $gen, $n) = [(int)$r[0], (int)$r[1], (int)$r[2], (int)$r[3]];
+            $t['detalle'][$g][$d][$gen] = $n;
+            $t['grupos'][$g][$gen] = (isset($t['grupos'][$g][$gen]) ? $t['grupos'][$g][$gen] : 0) + $n;
+            $t['por_genero'][$gen] = (isset($t['por_genero'][$gen]) ? $t['por_genero'][$gen] : 0) + $n;
         }
     }
     $res = mysqli_query($link, "SELECT tr.idrecurso_teleeducacion FROM teleeducacion_recurso tr
@@ -211,4 +309,39 @@ function te_lugar($link, $idusuario) {
         if ($l && $l['idmunicipio']) { return $l; }
     }
     return null;
+}
+
+// =========================================================================
+// NIVEL DE TELESALUD de quien registra (Tele 1, Tele 2, Tele 3, Coordinación Departamental)
+//   Sale de los datos laborales (recursos_humanos/inc_nivel_telesalud.php) y se COPIA en la sesión al registrarla.
+//   Si el script base_datos/nivel_telesalud.sql aún no se ejecutó, todo sigue funcionando sin niveles.
+// =========================================================================
+// (recursos_humanos/inc_nivel_telesalud.php se incluye al inicio de este archivo)
+
+define('TE_SIN_NIVEL', 'OTRO PERSONAL / SIN NIVEL');
+
+// ¿El módulo puede mostrar y guardar niveles?
+function te_niveles_activos($link) {
+    return nt_te_disponible($link);
+}
+
+// Sigla del nivel guardado en una sesión (TE_SIN_NIVEL si no tiene)
+function te_nivel_sigla($link, $idnivel) {
+    $niveles = nt_niveles($link);
+    return ($idnivel !== null && $idnivel !== '' && isset($niveles[(int)$idnivel])) ? $niveles[(int)$idnivel]['sigla'] : TE_SIN_NIVEL;
+}
+
+// Nombre completo del nivel guardado en una sesión (TE_SIN_NIVEL si no tiene)
+function te_nivel_nombre($link, $idnivel) {
+    $niveles = nt_niveles($link);
+    return ($idnivel !== null && $idnivel !== '' && isset($niveles[(int)$idnivel])) ? $niveles[(int)$idnivel]['nombre'] : TE_SIN_NIVEL;
+}
+
+// Filas de un resumen por nivel: los niveles activos, los que tengan datos y, al final, "sin nivel" solo si tiene datos
+//   $datos [clave => ...] donde clave = id del nivel o 0 (sin nivel). Devuelve [clave => sigla]
+function te_niveles_resumen($link, $datos) {
+    $filas = [];
+    foreach (nt_niveles($link) as $id => $n) { if ($n['activo'] || isset($datos[$id])) { $filas[$id] = $n['sigla']; } }
+    if (isset($datos[0])) { $filas[0] = TE_SIN_NIVEL; }
+    return $filas;
 }

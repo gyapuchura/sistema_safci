@@ -11,8 +11,13 @@ $idusuario_ss  =  $_SESSION['idusuario_ss'];
 $idnombre_ss   =  $_SESSION['idnombre_ss'];
 $perfil_ss     =  $_SESSION['perfil_ss'];
 
-$idcarpeta_familiar_ss = $_SESSION['idcarpeta_familiar_ss'];
-$idnombre_persona_ss   = $_SESSION['idnombre_persona_ss'];
+// Llega desde valida_cedula_cf.php (paso 2), con la persona elegida en persona_encontrada_icf.php
+$idcarpeta_familiar_ss = isset($_SESSION['idcarpeta_familiar_ss']) ? (int)$_SESSION['idcarpeta_familiar_ss'] : 0;
+$idnombre_persona_ss   = isset($_SESSION['idnombre_persona_ss']) ? (int)$_SESSION['idnombre_persona_ss'] : 0;
+if ($idcarpeta_familiar_ss <= 0 || $idnombre_persona_ss <= 0) {
+    header("Location:integrantes_cf.php");
+    exit();
+}
 
 $sql_cf =" SELECT idcarpeta_familiar, codigo, familia, fecha_apertura FROM carpeta_familiar WHERE idcarpeta_familiar='$idcarpeta_familiar_ss' ";
 $result_cf=mysqli_query($link,$sql_cf);

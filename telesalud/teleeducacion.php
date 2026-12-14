@@ -53,14 +53,16 @@ foreach ($cat['tipos'] as $idt => $tp) {
 }
 
 // --- Participantes por grupo (perfil profesional / grupo etario) y género ---
-$grupos_tipo = [];   // [idtipo => [idgrupo => [idgenero => cantidad]]]
-$res = mysqli_query($link, "SELECT t.idtipo_teleeducacion, a.idgrupo_asistente_te, a.idgenero, SUM(a.cantidad)
+// Con el detalle (caja, especialidad): [idtipo => [idgrupo => [iddetalle => [idgenero => cantidad]]]] (iddetalle 0 = sin detalle)
+$grupos_tipo = [];
+$col_det = te_col_detalle($link);
+$res = mysqli_query($link, "SELECT t.idtipo_teleeducacion, a.idgrupo_asistente_te, $col_det AS det, a.idgenero, SUM(a.cantidad)
     FROM teleeducacion t INNER JOIN teleeducacion_asistente a ON a.idteleeducacion = t.idteleeducacion
-    WHERE $where GROUP BY t.idtipo_teleeducacion, a.idgrupo_asistente_te, a.idgenero");
-while ($r = mysqli_fetch_row($res)) { $grupos_tipo[(int)$r[0]][(int)$r[1]][(int)$r[2]] = (int)$r[3]; }
+    WHERE $where GROUP BY t.idtipo_teleeducacion, a.idgrupo_asistente_te, det, a.idgenero");
+while ($r = mysqli_fetch_row($res)) { $grupos_tipo[(int)$r[0]][(int)$r[1]][(int)$r[2]][(int)$r[3]] = (int)$r[4]; }
 // Participantes por género (todos los tipos)
 $part_genero = array_fill_keys(array_keys($cat['generos']), 0);
-foreach ($grupos_tipo as $gs) { foreach ($gs as $porg) { foreach ($porg as $idg => $n) { if (isset($part_genero[$idg])) { $part_genero[$idg] += $n; } } } }
+foreach ($grupos_tipo as $gs) { foreach ($gs as $dets) { foreach ($dets as $porg) { foreach ($porg as $idg => $n) { if (isset($part_genero[$idg])) { $part_genero[$idg] += $n; } } } } }
 
 // --- Actividades por tipo ---
 $act_por_tipo = array_fill_keys(array_keys($tipos_ver), []);
@@ -101,6 +103,24 @@ while ($r = mysqli_fetch_assoc($res)) {
 }
 uasort($lugares, function ($a, $b) { return $b['sesiones'] !== $a['sesiones'] ? $b['sesiones'] - $a['sesiones'] : $b['part'] - $a['part']; });
 $lugares = array_values($lugares);
+
+// --- Por nivel de telesalud de quien registró (copiado en la sesión). Clave 0 = sin nivel / otro personal ---
+$ver_niveles = te_niveles_activos($link);
+$por_nivel = [];
+if ($ver_niveles) {
+    $res = mysqli_query($link, "SELECT IFNULL(t.idnivel_telesalud, 0) AS nivel, t.idtipo_teleeducacion AS tipo, COUNT(*) AS sesiones, SUM(t.duracion_minutos) AS minutos, SUM(t.asistentes) AS part
+        FROM teleeducacion t WHERE $where GROUP BY IFNULL(t.idnivel_telesalud, 0), t.idtipo_teleeducacion");
+    while ($res && $r = mysqli_fetch_assoc($res)) {
+        $k = (int)$r['nivel'];
+        if (!isset($por_nivel[$k])) { $por_nivel[$k] = ['sesiones' => 0, 'minutos' => 0, 'part' => 0, 'por_tipo' => [], 'part_tipo' => []]; }
+        $por_nivel[$k]['sesiones'] += (int)$r['sesiones']; $por_nivel[$k]['minutos'] += (int)$r['minutos']; $por_nivel[$k]['part'] += (int)$r['part'];
+        $por_nivel[$k]['por_tipo'][(int)$r['tipo']] = (int)$r['sesiones'];
+        $por_nivel[$k]['part_tipo'][(int)$r['tipo']] = (int)$r['part'];
+    }
+}
+$filas_nivel = $ver_niveles ? te_niveles_resumen($link, $por_nivel) : [];
+$nivel_max = 1;
+foreach ($por_nivel as $pn) { $nivel_max = max($nivel_max, $pn['sesiones']); }
 
 // --- Listado de sesiones del periodo ---
 $limite = 3000;
@@ -159,13 +179,9 @@ if ($g_med !== '') { $chips[] = ['fa-user-md', $buscar_nombre($medicos, $g_med),
 // (las filas de un encabezado llevan su nombre delante: "Médicos generales · Telesalud")
 $filas_grupo = function ($idt) use ($cat, $grupos_tipo) {
     $datos = isset($grupos_tipo[$idt]) ? $grupos_tipo[$idt] : [];
-    $out = []; $encabezado = '';
-    foreach (te_filas_grupos($cat, $idt, true, array_keys($datos)) as $f) {
-        if ($f['nivel'] === 'encabezado') { $encabezado = $f['g']['nombre']; continue; }
-        $porg = [];
-        foreach (array_keys($cat['generos']) as $idg) { $porg[$idg] = isset($datos[$f['g']['id']][$idg]) ? $datos[$f['g']['id']][$idg] : 0; }
-        $out[] = [($f['nivel'] === 'sub' ? $encabezado . ' · ' : '') . $f['g']['nombre'], $porg];
-    }
+    // Una fila por grupo y, en los grupos con detalle, por caja o especialidad: "Médicos generales · Cajas · Caja Nacional de Salud"
+    $out = [];
+    foreach (te_filas_reporte($cat, $idt, $datos, true) as $f) { $out[] = [te_etiqueta($cat, $f['idgrupo'], $f['iddetalle'], ' · '), $f['porg']]; }
     return $out;
 };
 // Colores por género para las barras (paleta SB Admin 2): masculino azul, femenino rojo suave, otros gris
@@ -458,6 +474,46 @@ $total_tipos = array_sum(array_column($por_tipo, 'sesiones'));
                             <?php } ?>
                         </div>
                     </div>
+
+                    <!-- ===================== NIVELES DE TELESALUD ===================== -->
+                    <?php if ($ver_niveles) { ?>
+                    <div class="vidrio card-p aparece" style="margin-top: var(--gap);">
+                        <div class="cab-card">
+                            <div>
+                                <h3 class="titulo-card">Niveles de telesalud</h3>
+                                <div class="sub-card">Sesiones, horas y participantes según el nivel de quien registró la sesión</div>
+                            </div>
+                            <span class="pildora-ico"><i class="fas fa-layer-group"></i></span>
+                        </div>
+                        <?php if (!$por_nivel) { ?>
+                            <div class="vacio"><i class="fas fa-layer-group"></i>Sin sesiones en el periodo</div>
+                        <?php } else { ?>
+                        <div class="leyenda-mf mb-2"><?php foreach ($tipos_ver as $tp) { ?><span><i style="background: <?php echo $h($tp['color_hex']); ?>;"></i><?php echo $h(mb_convert_case(mb_strtolower($tp['nombre']), MB_CASE_TITLE)); ?></span><?php } ?></div>
+                        <div class="table-responsive">
+                            <table class="tabla-lugar">
+                                <thead><tr>
+                                    <th>Nivel</th><th class="n">Sesiones</th><th class="n">Por tipo</th><th class="n">Horas</th>
+                                    <?php foreach ($tipos_ver as $tp) { ?><th class="n">Part. <?php echo $h(mb_convert_case(mb_strtolower($tp['nombre']), MB_CASE_TITLE)); ?></th><?php } ?>
+                                    <th class="n">Participantes</th>
+                                </tr></thead>
+                                <tbody>
+                                <?php foreach ($filas_nivel as $kn => $sigla) {
+                                    $pn = isset($por_nivel[$kn]) ? $por_nivel[$kn] : ['sesiones' => 0, 'minutos' => 0, 'part' => 0, 'por_tipo' => [], 'part_tipo' => []]; ?>
+                                    <tr>
+                                        <td><?php echo $h($sigla); ?><div class="barra-mini"><span data-ancho="<?php echo round($pn['sesiones'] / $nivel_max * 100, 2); ?>"></span></div></td>
+                                        <td class="n"><b><?php echo number_format($pn['sesiones']); ?></b></td>
+                                        <td class="n"><?php echo $pn['por_tipo'] ? $puntos_tipo($pn['por_tipo']) : '—'; ?></td>
+                                        <td class="n"><?php echo te_hm($pn['minutos']); ?></td>
+                                        <?php foreach ($tipos_ver as $idt => $tp) { ?><td class="n"><?php echo number_format(isset($pn['part_tipo'][$idt]) ? $pn['part_tipo'][$idt] : 0); ?></td><?php } ?>
+                                        <td class="n"><?php echo number_format($pn['part']); ?></td>
+                                    </tr>
+                                <?php } ?>
+                                </tbody>
+                            </table>
+                        </div>
+                        <?php } ?>
+                    </div>
+                    <?php } ?>
 
                     <!-- ===================== LISTADO DE SESIONES ===================== -->
                     <div class="vidrio lista-card aparece">

@@ -1007,6 +1007,13 @@ $row_n=mysqli_fetch_array($result_n);
                         include_once(__DIR__ . "/../comun/inc_visor_adjunto.php");
                         echo va_tarjeta($archivo_referencia, 'REF', array('titulo' => 'ADJUNTOS DE LA REFERENCIA ORIGINAL (IDA)', 'texto' => 'El médico de origen adjuntó exámenes complementarios.'));
                         ?>
+                        <!-- Formulario D7 de la referencia: botón de ancho normal, centrado -->
+                        <div class="text-center mb-3">
+                            <a class="btn btn-success btn-icon-split" href="../referencia_safci/imprime_formulario_d7.php?idreferencia_hc=<?php echo $idreferencia_hc_ss;?>" target="_blank" onClick="window.open(this.href, this.target, 'width=1000,height=1000,top=50, left=600, scrollbars=YES'); return false;">
+                            <span class="icon text-white-50"><i class="fas fa-book"></i></span>
+                            <span class="text">IMPRIMIR FORMULARIO D7</span>
+                            </a>
+                        </div>
                         <?php if ($row_ref[23] == '2') { ?>
                             
                         
