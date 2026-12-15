@@ -4,9 +4,9 @@ include("../inc.config.php");
 
 // =========================================================================
 // EXTRACTO EXCEL DE TELEEDUCACIÓN (Extractos de Telesalud y consolidado de Teleeducación)
-//   1. Encabezado: periodo, lugar filtrado y fecha de emisión
-//   2. Resumen por tipo: sesiones, horas y participantes por género
-//   3. Una tabla por tipo, una fila por sesión, con SUS grupos (perfiles o grupos etarios) por género
+//   Libro con varias hojas (XML de Excel 2003):
+//   1. Hoja RESUMEN: periodo, lugar y fecha de emisión; resumen por tipo, por nivel de telesalud y participantes por perfil / grupo etario
+//   2. Una hoja por tipo, una fila por sesión, con SUS grupos (perfiles o grupos etarios) por género
 // Todo se arma desde los catálogos: un tipo, grupo o género nuevo aparece solo.
 // Mismos filtros y alcance que el consolidado: periodo por fecha de la sesión, lugar y médico (quien registró la sesión).
 // =========================================================================
@@ -57,7 +57,11 @@ while ($r = mysqli_fetch_row($res)) { $recursos[(int)$r[0]][] = te_nombre($cat['
 
 // Sesiones agrupadas por tipo
 $por_tipo = [];
-$res = mysqli_query($link, "SELECT t.*, d.departamento, m.municipio, es.establecimiento_salud, n.nombre, n.paterno, n.materno
+$res = mysqli_query($link, "SELECT t.*, d.departamento, m.municipio, es.establecimiento_salud, n.nombre, n.paterno, n.materno,
+        COALESCE((SELECT co.cargo_organigrama FROM personal pe INNER JOIN dato_laboral dl ON dl.iddato_laboral = pe.iddato_laboral
+                  LEFT JOIN cargo_organigrama co ON co.idcargo_organigrama = dl.idcargo_organigrama WHERE pe.idusuario = t.idusuario ORDER BY pe.idpersonal DESC LIMIT 1),
+                 (SELECT co.cargo_organigrama FROM dato_laboral dl LEFT JOIN cargo_organigrama co ON co.idcargo_organigrama = dl.idcargo_organigrama
+                  WHERE dl.idusuario = t.idusuario ORDER BY dl.iddato_laboral DESC LIMIT 1)) AS cargo_organigrama_reg
     FROM teleeducacion t
     INNER JOIN establecimiento_salud es ON es.idestablecimiento_salud = t.idestablecimiento_salud
     LEFT JOIN municipios m ON m.idmunicipio = t.idmunicipio
@@ -71,39 +75,19 @@ while ($s = mysqli_fetch_assoc($res)) { $por_tipo[(int)$s['idtipo_teleeducacion'
 $tipos = [];
 foreach ($cat['tipos'] as $idt => $tp) { if ($tp['activo'] || isset($por_tipo[$idt])) { $tipos[$idt] = $tp; } }
 
-$h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
-$f_corta = function ($x) { $t = strtotime((string)$x); return $t ? date('d/m/Y', $t) : ''; };
 $generos = $cat['generos'];
 $n_gen = count($generos);
+// Fechas DD-MM-AAAA
+$f_corta = function ($x) { $t = strtotime((string)$x); return $t ? date('d-m-Y', $t) : ''; };
+$emitido = date('d-m-Y H:i');
+$periodo_txt = 'Periodo (fecha de la sesión): ' . $f_corta($inicio) . ' al ' . $f_corta($finalizacion) . '  ·  Lugar: ' . $lugar_txt . '  ·  Emitido: ' . $emitido;
 
-header('Content-type: application/vnd.ms-excel; charset=UTF-8');
-header('Content-Disposition: attachment; filename=EXTRACTO_TELEEDUCACION_' . date('Y-m-d') . '.xls');
-header('Pragma: no-cache');
-header('Expires: 0');
-tm_salida_excel_compacta();
-?>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  td, th { font-family: Arial; font-size: 10pt; vertical-align: middle; }
-  .titulo { font-size: 14pt; font-weight: bold; background: #224abe; color: #ffffff; text-align: center; }
-  .meta { text-align: left; color: #34353d; }
-  .seccion { font-size: 12pt; font-weight: bold; color: #ffffff; text-align: left; }
-  .cab { font-weight: bold; text-align: center; background: #eaecf4; color: #34353d; }
-  .cab-grupo { font-weight: bold; text-align: center; color: #34353d; }
-  .total td { font-weight: bold; background: #eaecf4; }
-  .n { text-align: center; }
-  .txt { mso-number-format: "\@"; }
-</style>
-</head>
-<body>
-<?php
 // Columnas fijas de cada tabla de tipo (sin las de participantes)
 $fijas_ini = ['N°', 'CÓDIGO', 'DEPARTAMENTO', 'MUNICIPIO', 'ESTABLECIMIENTO', 'TIPO DE ACTIVIDAD', 'NOMBRE DE LA ACTIVIDAD', 'FECHA SESIÓN', 'DURACIÓN (H:MIN)', 'MODALIDAD', 'MEDIO DIGITAL'];
 // Nivel de telesalud de quien registró (copiado en la sesión): columna antes de REGISTRADO POR
 $ver_niveles = te_niveles_activos($link);
-$fijas_fin = $ver_niveles ? ['NIVEL TELESALUD', 'REGISTRADO POR', 'FECHA REGISTRO', 'HORA', 'MODIFICADO'] : ['REGISTRADO POR', 'FECHA REGISTRO', 'HORA', 'MODIFICADO'];
+// CARGO ORGANIGRAMA: cargo del lugar de trabajo vigente de quien registró (entre REGISTRADO POR y FECHA REGISTRO)
+$fijas_fin = $ver_niveles ? ['NIVEL TELESALUD', 'REGISTRADO POR', 'CARGO ORGANIGRAMA', 'FECHA REGISTRO', 'HORA', 'MODIFICADO'] : ['REGISTRADO POR', 'CARGO ORGANIGRAMA', 'FECHA REGISTRO', 'HORA', 'MODIFICADO'];
 // Columnas de participantes de cada tipo (filas de te_filas_reporte):
 //   grupos de la tabla fija: siempre; perfiles del buscador y cada caja / especialidad: solo si tienen datos en el periodo
 $cols_tipo = [];
@@ -112,197 +96,285 @@ foreach ($tipos as $idt => $tp) {
         return $f['total'] > 0 || ($cat['grupos'][$f['idgrupo']]['captura'] === 'TABLA' && !te_requiere_detalle($cat, $f['idgrupo']));
     }));
 }
-$ancho_max = 0;
+
+// =========================================================================
+// LIBRO CON VARIAS HOJAS (XML de Excel 2003: no necesita extensiones en el servidor)
+//   Hoja RESUMEN: resumen por tipo, por nivel de telesalud y participantes por perfil / grupo etario
+//   Una hoja por tipo (TELECAPACITACIÓN, TELEPROMOCIÓN, ...): detalle de sus sesiones
+// =========================================================================
+// Estilos: se registran por sus propiedades y se escriben al final
+$estilos = [];
+$est = function (array $p) use (&$estilos) {
+    ksort($p); $k = json_encode($p);
+    if (!isset($estilos[$k])) { $estilos[$k] = ['id' => 's' . (count($estilos) + 1), 'p' => $p]; }
+    return $estilos[$k]['id'];
+};
+$E = [
+    'titulo'  => $est(['b' => 1, 'sz' => 14, 'bg' => '#224abe', 'fg' => '#ffffff', 'al' => 'Center']),
+    'meta'    => $est(['fg' => '#34353d', 'al' => 'Left']),
+    'cab'     => $est(['b' => 1, 'bg' => '#eaecf4', 'fg' => '#34353d', 'al' => 'Center', 'wrap' => 1, 'borde' => 1]),
+    'celda'   => $est(['borde' => 1, 'al' => 'Left']),
+    'celda_w' => $est(['borde' => 1, 'al' => 'Left', 'wrap' => 1]),
+    'n'       => $est(['borde' => 1, 'al' => 'Center']),
+    'n_b'     => $est(['borde' => 1, 'al' => 'Center', 'b' => 1]),
+    'b'       => $est(['borde' => 1, 'al' => 'Left', 'b' => 1]),
+    'tot'     => $est(['borde' => 1, 'al' => 'Left', 'b' => 1, 'bg' => '#eaecf4']),
+    'tot_n'   => $est(['borde' => 1, 'al' => 'Center', 'b' => 1, 'bg' => '#eaecf4']),
+];
+$sec = function ($bg) use ($est) { return $est(['b' => 1, 'sz' => 12, 'bg' => $bg, 'fg' => '#ffffff', 'al' => 'Left']); };
+// En Excel no hay transparencias: el encabezado de los grupos usa el color del tipo mezclado con blanco
+$mezcla = function ($hex, $p) { $c = []; for ($i = 1; $i < 7; $i += 2) { $c[] = (int)round(hexdec(substr($hex, $i, 2)) * $p + 255 * (1 - $p)); } return vsprintf('#%02x%02x%02x', $c); };
+
+// Hojas: ['nombre', 'filas' => [fila => [col => [valor, estilo, combinar_derecha, combinar_abajo]]], 'anchos', 'congelar', 'filtro']
+$hojas = [];
+$nueva_hoja = function ($nombre) use (&$hojas) {
+    // Nombre de pestaña: sin \ / ? * [ ] :, máximo 31 caracteres y sin repetir
+    $base = mb_substr(trim(preg_replace('/[\\\\\/\?\*\[\]:]+/u', ' ', $nombre)), 0, 31);
+    $n = $base !== '' ? $base : 'HOJA'; $k = 2;
+    $usados = array_map(function ($x) { return mb_strtoupper($x['nombre']); }, $hojas);
+    while (in_array(mb_strtoupper($n), $usados, true)) { $suf = ' (' . $k++ . ')'; $n = mb_substr($base, 0, 31 - mb_strlen($suf)) . $suf; }
+    $hojas[] = ['nombre' => $n, 'filas' => [], 'anchos' => [], 'altos' => [], 'congelar' => 0, 'filtro' => null];
+    return count($hojas) - 1;
+};
+$celda = function ($ih, $f, $c, $v, $s, $der = 0, $aba = 0) use (&$hojas) { $hojas[$ih]['filas'][$f][$c] = [$v, $s, $der, $aba]; };
+
+// ---------------------------------------------------------------------
+// HOJA RESUMEN
+// ---------------------------------------------------------------------
+$hr = $nueva_hoja('RESUMEN');
+$ancho_res = max(2 + $n_gen + 1, $ver_niveles ? 1 + 3 * (count($tipos) + 1) : 0, $n_gen + 2);
+$hojas[$hr]['anchos'] = [1 => 300] + array_fill(2, $ancho_res, 80);
+$f = 1;
+$celda($hr, $f++, 1, 'EXTRACTO DE TELEEDUCACIÓN - PROGRAMA NACIONAL DE TELESALUD - MINISTERIO DE SALUD Y DEPORTES', $E['titulo'], $ancho_res - 1);
+$celda($hr, $f++, 1, $periodo_txt, $E['meta'], $ancho_res - 1);
+$f++;
+
+// Resumen por tipo
+$celda($hr, $f++, 1, 'RESUMEN POR TIPO DE TELEEDUCACIÓN', $sec('#4e73df'), $ancho_res - 1);
+$c = 1; foreach (array_merge(['TIPO', 'SESIONES', 'HORAS (H:MIN)'], array_values($generos), ['TOTAL PARTICIPANTES']) as $t) { $celda($hr, $f, $c++, $t, $E['cab']); } $f++;
+$tot_res = ['s' => 0, 'h' => 0, 'p' => 0, 'g' => array_fill_keys(array_keys($generos), 0)];
 foreach ($tipos as $idt => $tp) {
-    $ancho_max = max($ancho_max, count($fijas_ini) + ($tp['requiere_recursos'] ? 1 : 0) + (count($cols_tipo[$idt]) + 1) * $n_gen + 1 + count($fijas_fin));
+    $lista = isset($por_tipo[$idt]) ? $por_tipo[$idt] : [];
+    $hrs = 0; $pt = 0; $pg = array_fill_keys(array_keys($generos), 0);
+    foreach ($lista as $s) {
+        $hrs += (int)$s['duracion_minutos']; $pt += (int)$s['asistentes'];
+        if (isset($part[(int)$s['idteleeducacion']])) { foreach ($part[(int)$s['idteleeducacion']] as $porg) { foreach ($porg as $idg => $cn) { if (isset($pg[$idg])) { $pg[$idg] += $cn; } } } }
+    }
+    $tot_res['s'] += count($lista); $tot_res['h'] += $hrs; $tot_res['p'] += $pt;
+    foreach ($pg as $idg => $cn) { $tot_res['g'][$idg] += $cn; }
+    $c = 1;
+    $celda($hr, $f, $c++, $tp['nombre'], $est(['borde' => 1, 'al' => 'Left', 'b' => 1, 'fg' => $tp['color_hex']]));
+    $celda($hr, $f, $c++, count($lista), $E['n']); $celda($hr, $f, $c++, te_hm($hrs), $E['n']);
+    foreach ($pg as $cn) { $celda($hr, $f, $c++, $cn, $E['n']); }
+    $celda($hr, $f, $c++, $pt, $E['n_b']); $f++;
 }
-$ancho_max = max($ancho_max, 6);
-?>
-<table border="1">
-    <tr><th colspan="<?php echo $ancho_max; ?>" class="titulo">EXTRACTO DE TELEEDUCACIÓN - PROGRAMA NACIONAL DE TELESALUD - MINISTERIO DE SALUD Y DEPORTES</th></tr>
-    <tr><td colspan="<?php echo $ancho_max; ?>" class="meta"><b>Periodo (fecha de la sesión):</b> <?php echo $f_corta($inicio); ?> al <?php echo $f_corta($finalizacion); ?> &nbsp;·&nbsp; <b>Lugar:</b> <?php echo $h($lugar_txt); ?> &nbsp;·&nbsp; <b>Emitido:</b> <?php echo date('d/m/Y H:i'); ?></td></tr>
-    <tr><td colspan="<?php echo $ancho_max; ?>"></td></tr>
+$c = 1; $celda($hr, $f, $c++, 'TOTAL', $E['tot']); $celda($hr, $f, $c++, $tot_res['s'], $E['tot_n']); $celda($hr, $f, $c++, te_hm($tot_res['h']), $E['tot_n']);
+foreach ($tot_res['g'] as $cn) { $celda($hr, $f, $c++, $cn, $E['tot_n']); } $celda($hr, $f, $c++, $tot_res['p'], $E['tot_n']); $f++;
 
-    <!-- ===================== RESUMEN POR TIPO ===================== -->
-    <tr><td colspan="<?php echo $ancho_max; ?>" class="seccion" style="background: #4e73df;">RESUMEN POR TIPO DE TELEEDUCACIÓN</td></tr>
-    <tr>
-        <th class="cab">TIPO</th><th class="cab">SESIONES</th><th class="cab">HORAS (H:MIN)</th>
-        <?php foreach ($generos as $gen) { ?><th class="cab"><?php echo $h($gen); ?></th><?php } ?>
-        <th class="cab">TOTAL PARTICIPANTES</th>
-    </tr>
-    <?php $tot_res = ['s' => 0, 'h' => 0, 'p' => 0, 'g' => array_fill_keys(array_keys($generos), 0)];
-    foreach ($tipos as $idt => $tp) {
-        $lista = isset($por_tipo[$idt]) ? $por_tipo[$idt] : [];
-        $hrs = 0; $pt = 0; $pg = array_fill_keys(array_keys($generos), 0);
+// Resumen por nivel de telesalud (según quien registró la sesión). Clave 0 = sin nivel / otro personal
+if ($ver_niveles) {
+    $res_niv = [];
+    foreach ($por_tipo as $idt => $lista) {
         foreach ($lista as $s) {
-            $hrs += (int)$s['duracion_minutos']; $pt += (int)$s['asistentes'];
-            if (isset($part[(int)$s['idteleeducacion']])) { foreach ($part[(int)$s['idteleeducacion']] as $porg) { foreach ($porg as $idg => $c) { if (isset($pg[$idg])) { $pg[$idg] += $c; } } } }
+            $kn = isset($s['idnivel_telesalud']) && $s['idnivel_telesalud'] !== null ? (int)$s['idnivel_telesalud'] : 0;
+            if (!isset($res_niv[$kn][$idt])) { $res_niv[$kn][$idt] = ['s' => 0, 'h' => 0, 'p' => 0]; }
+            $res_niv[$kn][$idt]['s']++; $res_niv[$kn][$idt]['h'] += (int)$s['duracion_minutos']; $res_niv[$kn][$idt]['p'] += (int)$s['asistentes'];
         }
-        $tot_res['s'] += count($lista); $tot_res['h'] += $hrs; $tot_res['p'] += $pt;
-        foreach ($pg as $idg => $c) { $tot_res['g'][$idg] += $c; } ?>
-    <tr>
-        <td style="color: <?php echo $h($tp['color_hex']); ?>; font-weight: bold;"><?php echo $h($tp['nombre']); ?></td>
-        <td class="n"><?php echo count($lista); ?></td>
-        <td class="n txt"><?php echo te_hm($hrs); ?></td>
-        <?php foreach ($pg as $c) { ?><td class="n"><?php echo $c; ?></td><?php } ?>
-        <td class="n"><b><?php echo $pt; ?></b></td>
-    </tr>
-    <?php } ?>
-    <tr class="total">
-        <td>TOTAL</td><td class="n"><?php echo $tot_res['s']; ?></td><td class="n txt"><?php echo te_hm($tot_res['h']); ?></td>
-        <?php foreach ($tot_res['g'] as $c) { ?><td class="n"><?php echo $c; ?></td><?php } ?>
-        <td class="n"><?php echo $tot_res['p']; ?></td>
-    </tr>
-
-    <?php
-    // ===================== RESUMEN POR NIVEL DE TELESALUD =====================
-    // Sesiones, horas y participantes de cada tipo según el nivel de quien registró. Clave 0 = sin nivel / otro personal
-    if ($ver_niveles) {
-        $res_niv = [];
-        foreach ($por_tipo as $idt => $lista) {
-            foreach ($lista as $s) {
-                $kn = isset($s['idnivel_telesalud']) && $s['idnivel_telesalud'] !== null ? (int)$s['idnivel_telesalud'] : 0;
-                if (!isset($res_niv[$kn][$idt])) { $res_niv[$kn][$idt] = ['s' => 0, 'h' => 0, 'p' => 0]; }
-                $res_niv[$kn][$idt]['s']++; $res_niv[$kn][$idt]['h'] += (int)$s['duracion_minutos']; $res_niv[$kn][$idt]['p'] += (int)$s['asistentes'];
-            }
+    }
+    $cero = ['s' => 0, 'h' => 0, 'p' => 0];
+    $tot_niv = []; foreach ($tipos as $idt => $tp) { $tot_niv[$idt] = $cero; } $tot_niv[-1] = $cero;
+    $f++;
+    $celda($hr, $f++, 1, 'RESUMEN POR NIVEL DE TELESALUD (SEGÚN QUIEN REGISTRÓ LA SESIÓN)', $sec('#4e73df'), $ancho_res - 1);
+    $celda($hr, $f, 1, 'NIVEL', $E['cab'], 0, 1);
+    $c = 2;
+    foreach ($tipos as $tp) { $celda($hr, $f, $c, $tp['nombre'], $est(['b' => 1, 'al' => 'Center', 'bg' => $tp['color_hex'], 'fg' => '#ffffff', 'borde' => 1]), 2); $c += 3; }
+    $celda($hr, $f, $c, 'TOTAL', $E['cab'], 2); $f++;
+    $c = 2; for ($i = 0; $i <= count($tipos); $i++) { foreach (['SESIONES', 'HORAS (H:MIN)', 'PARTICIPANTES'] as $t) { $celda($hr, $f, $c++, $t, $E['cab']); } } $f++;
+    foreach (te_niveles_resumen($link, $res_niv) as $kn => $sigla) {
+        $fila_t = $cero; $c = 1;
+        $celda($hr, $f, $c++, $sigla, $E['b']);
+        foreach ($tipos as $idt => $tp) {
+            $x = isset($res_niv[$kn][$idt]) ? $res_niv[$kn][$idt] : $cero;
+            foreach (['s', 'h', 'p'] as $k) { $fila_t[$k] += $x[$k]; $tot_niv[$idt][$k] += $x[$k]; }
+            $celda($hr, $f, $c++, $x['s'], $E['n']); $celda($hr, $f, $c++, te_hm($x['h']), $E['n']); $celda($hr, $f, $c++, $x['p'], $E['n']);
         }
-        $cero = ['s' => 0, 'h' => 0, 'p' => 0];
-        $tot_niv = []; foreach ($tipos as $idt => $tp) { $tot_niv[$idt] = $cero; } $tot_niv[-1] = $cero;
-    ?>
-    <tr><td colspan="<?php echo $ancho_max; ?>"></td></tr>
-    <tr><td colspan="<?php echo $ancho_max; ?>" class="seccion" style="background: #4e73df;">RESUMEN POR NIVEL DE TELESALUD (SEGÚN QUIEN REGISTRÓ LA SESIÓN)</td></tr>
-    <tr>
-        <th class="cab" rowspan="2">NIVEL</th>
-        <?php foreach ($tipos as $tp) { ?><th class="cab-grupo" colspan="3" style="background: <?php echo $h($tp['color_hex']); ?>; color: #ffffff;"><?php echo $h($tp['nombre']); ?></th><?php } ?>
-        <th class="cab" colspan="3">TOTAL</th>
-    </tr>
-    <tr>
-        <?php for ($i = 0; $i <= count($tipos); $i++) { ?><th class="cab">SESIONES</th><th class="cab">HORAS (H:MIN)</th><th class="cab">PARTICIPANTES</th><?php } ?>
-    </tr>
-    <?php foreach (te_niveles_resumen($link, $res_niv) as $kn => $sigla) { $fila_t = $cero; ?>
-    <tr>
-        <td><b><?php echo $h($sigla); ?></b></td>
-        <?php foreach ($tipos as $idt => $tp) { $c = isset($res_niv[$kn][$idt]) ? $res_niv[$kn][$idt] : $cero;
-            foreach (['s', 'h', 'p'] as $k) { $fila_t[$k] += $c[$k]; $tot_niv[$idt][$k] += $c[$k]; } ?>
-        <td class="n"><?php echo $c['s']; ?></td><td class="n txt"><?php echo te_hm($c['h']); ?></td><td class="n"><?php echo $c['p']; ?></td>
-        <?php } foreach (['s', 'h', 'p'] as $k) { $tot_niv[-1][$k] += $fila_t[$k]; } ?>
-        <td class="n"><b><?php echo $fila_t['s']; ?></b></td><td class="n txt"><b><?php echo te_hm($fila_t['h']); ?></b></td><td class="n"><b><?php echo $fila_t['p']; ?></b></td>
-    </tr>
-    <?php } ?>
-    <tr class="total">
-        <td>TOTAL</td>
-        <?php foreach ($tot_niv as $c) { ?><td class="n"><?php echo $c['s']; ?></td><td class="n txt"><?php echo te_hm($c['h']); ?></td><td class="n"><?php echo $c['p']; ?></td><?php } ?>
-    </tr>
-    <?php } ?>
+        foreach (['s', 'h', 'p'] as $k) { $tot_niv[-1][$k] += $fila_t[$k]; }
+        $celda($hr, $f, $c++, $fila_t['s'], $E['n_b']); $celda($hr, $f, $c++, te_hm($fila_t['h']), $E['n_b']); $celda($hr, $f, $c++, $fila_t['p'], $E['n_b']); $f++;
+    }
+    $c = 1; $celda($hr, $f, $c++, 'TOTAL', $E['tot']);
+    foreach ($tot_niv as $x) { $celda($hr, $f, $c++, $x['s'], $E['tot_n']); $celda($hr, $f, $c++, te_hm($x['h']), $E['tot_n']); $celda($hr, $f, $c++, $x['p'], $E['tot_n']); }
+    $f++;
+}
 
-    <?php
-    // ===================== PARTICIPANTES POR PERFIL / ESPECIALIDAD / CAJA (o grupo etario) Y GÉNERO =====================
-    // Una fila por cada perfil, especialidad o caja con participantes en el periodo; subtotal de los grupos con detalle
-    ?>
-    <tr><td colspan="<?php echo $ancho_max; ?>"></td></tr>
-    <tr><td colspan="<?php echo $ancho_max; ?>" class="seccion" style="background: #4e73df;">PARTICIPANTES POR PERFIL PROFESIONAL / ESPECIALIDAD / CAJA Y POR GRUPO ETARIO, SEGÚN GÉNERO</td></tr>
-    <?php foreach ($tipos as $idt => $tp) {
-        $filas_res = array_values(array_filter(te_filas_reporte($cat, $idt, isset($datos_tipo[$idt]) ? $datos_tipo[$idt] : []), function ($f) { return $f['total'] > 0; }));
-        $suma_tipo = array_fill_keys(array_keys($generos), 0); ?>
-    <tr>
-        <th class="cab" style="background: <?php echo $h($tp['color_hex']); ?>; color: #ffffff; text-align: left;"><?php echo $h($tp['nombre'] . ' - ' . mb_strtoupper($tp['etiqueta_grupo'])); ?></th>
-        <?php foreach ($generos as $gen) { ?><th class="cab"><?php echo $h($gen); ?></th><?php } ?><th class="cab">TOTAL</th>
-    </tr>
-    <?php if (!$filas_res) { ?>
-    <tr><td colspan="<?php echo $n_gen + 2; ?>">Sin participantes en el periodo.</td></tr>
-    <?php continue; }
-    foreach ($filas_res as $i => $f) {
-        foreach ($f['porg'] as $idg => $c) { $suma_tipo[$idg] += $c; } ?>
-    <tr>
-        <td><?php echo $h(mb_strtoupper(te_etiqueta($cat, $f['idgrupo'], $f['iddetalle'], ' › '))); ?></td>
-        <?php foreach ($f['porg'] as $c) { ?><td class="n"><?php echo $c; ?></td><?php } ?><td class="n"><b><?php echo $f['total']; ?></b></td>
-    </tr>
-    <?php
+// Participantes por perfil / especialidad / caja (o grupo etario) y género; subtotal de los grupos con detalle
+$f++;
+$celda($hr, $f++, 1, 'PARTICIPANTES POR PERFIL PROFESIONAL / ESPECIALIDAD / CAJA Y POR GRUPO ETARIO, SEGÚN GÉNERO', $sec('#4e73df'), $ancho_res - 1);
+foreach ($tipos as $idt => $tp) {
+    $filas_res = array_values(array_filter(te_filas_reporte($cat, $idt, isset($datos_tipo[$idt]) ? $datos_tipo[$idt] : []), function ($x) { return $x['total'] > 0; }));
+    $suma_tipo = array_fill_keys(array_keys($generos), 0);
+    $c = 1;
+    $celda($hr, $f, $c++, $tp['nombre'] . ' - ' . mb_strtoupper($tp['etiqueta_grupo']), $est(['b' => 1, 'al' => 'Left', 'bg' => $tp['color_hex'], 'fg' => '#ffffff', 'borde' => 1]));
+    foreach ($generos as $gen) { $celda($hr, $f, $c++, $gen, $E['cab']); } $celda($hr, $f, $c++, 'TOTAL', $E['cab']); $f++;
+    if (!$filas_res) { $celda($hr, $f++, 1, 'Sin participantes en el periodo.', $E['celda'], $n_gen + 1); $f++; continue; }
+    foreach ($filas_res as $i => $x) {
+        foreach ($x['porg'] as $idg => $cn) { $suma_tipo[$idg] += $cn; }
+        $c = 1; $celda($hr, $f, $c++, mb_strtoupper(te_etiqueta($cat, $x['idgrupo'], $x['iddetalle'], ' › ')), $E['celda']);
+        foreach ($x['porg'] as $cn) { $celda($hr, $f, $c++, $cn, $E['n']); } $celda($hr, $f, $c++, $x['total'], $E['n_b']); $f++;
         // Subtotal al terminar las filas de un grupo con detalle (cajas, especialistas) que tiene más de una fila
         $siguiente = isset($filas_res[$i + 1]) ? $filas_res[$i + 1]['idgrupo'] : null;
-        if ($f['detalle'] !== '' && $siguiente !== $f['idgrupo']) {
-            $del_grupo = array_filter($filas_res, function ($x) use ($f) { return $x['idgrupo'] === $f['idgrupo']; });
+        if ($x['detalle'] !== '' && $siguiente !== $x['idgrupo']) {
+            $del_grupo = array_filter($filas_res, function ($y) use ($x) { return $y['idgrupo'] === $x['idgrupo']; });
             if (count($del_grupo) > 1) {
                 $sub = array_fill_keys(array_keys($generos), 0);
-                foreach ($del_grupo as $x) { foreach ($x['porg'] as $idg => $c) { $sub[$idg] += $c; } } ?>
-    <tr class="total">
-        <td>SUBTOTAL <?php echo $h(mb_strtoupper(implode(' › ', array_filter([$f['enc'], $f['grupo']], 'strlen')))); ?></td>
-        <?php foreach ($sub as $c) { ?><td class="n"><?php echo $c; ?></td><?php } ?><td class="n"><?php echo array_sum($sub); ?></td>
-    </tr>
-    <?php } } } ?>
-    <tr class="total">
-        <td>TOTAL <?php echo $h($tp['nombre']); ?></td>
-        <?php foreach ($suma_tipo as $c) { ?><td class="n"><?php echo $c; ?></td><?php } ?><td class="n"><?php echo array_sum($suma_tipo); ?></td>
-    </tr>
-    <?php } ?>
+                foreach ($del_grupo as $y) { foreach ($y['porg'] as $idg => $cn) { $sub[$idg] += $cn; } }
+                $c = 1; $celda($hr, $f, $c++, 'SUBTOTAL ' . mb_strtoupper(implode(' › ', array_filter([$x['enc'], $x['grupo']], 'strlen'))), $E['tot']);
+                foreach ($sub as $cn) { $celda($hr, $f, $c++, $cn, $E['tot_n']); } $celda($hr, $f, $c++, array_sum($sub), $E['tot_n']); $f++;
+            }
+        }
+    }
+    $c = 1; $celda($hr, $f, $c++, 'TOTAL ' . $tp['nombre'], $E['tot']);
+    foreach ($suma_tipo as $cn) { $celda($hr, $f, $c++, $cn, $E['tot_n']); } $celda($hr, $f, $c++, array_sum($suma_tipo), $E['tot_n']); $f += 2;
+}
 
-    <?php
-    // ===================== UNA TABLA POR TIPO =====================
-    foreach ($tipos as $idt => $tp) {
-        $lista = isset($por_tipo[$idt]) ? $por_tipo[$idt] : [];
-        // Columnas de participantes: ["idgrupo:iddetalle", nombre completo ("MÉDICOS GENERALES - CAJAS - CAJA NACIONAL DE SALUD"), '']
-        $cols = [];
-        foreach ($cols_tipo[$idt] as $fl) { $cols[] = [$fl['clave'], te_etiqueta($cat, $fl['idgrupo'], $fl['iddetalle'], ' - '), '']; }
-        $fijas = $fijas_ini; if ($tp['requiere_recursos']) { $fijas[] = 'RECURSOS USADOS'; }
-        // En Excel no hay transparencias: el encabezado de los grupos usa el color del tipo mezclado con blanco
-        $mezcla = function ($hex, $p) { $c = []; for ($i = 1; $i < 7; $i += 2) { $c[] = (int)round(hexdec(substr($hex, $i, 2)) * $p + 255 * (1 - $p)); } return vsprintf('#%02x%02x%02x', $c); };
-        $fondo_cab = $mezcla($tp['color_hex'], .25);
-    ?>
-    <tr><td colspan="<?php echo $ancho_max; ?>"></td></tr>
-    <tr><td colspan="<?php echo $ancho_max; ?>" class="seccion" style="background: <?php echo $h($tp['color_hex']); ?>;"><?php echo $h($tp['nombre']); ?> &nbsp;·&nbsp; <?php echo count($lista) . (count($lista) === 1 ? ' SESIÓN' : ' SESIONES'); ?> &nbsp;·&nbsp; <?php echo $h($tp['titulo_asistentes']); ?></td></tr>
-    <?php if (!$lista) { ?>
-    <tr><td colspan="<?php echo $ancho_max; ?>">Sin sesiones en el periodo.</td></tr>
-    <?php continue; } ?>
-    <tr>
-        <?php foreach ($fijas as $c) { ?><th class="cab" rowspan="2"><?php echo $h($c); ?></th><?php } ?>
-        <?php foreach ($cols as $c) { ?><th class="cab-grupo" colspan="<?php echo $n_gen; ?>" style="background: <?php echo $fondo_cab; ?>;"><?php echo $h(mb_strtoupper(($c[2] !== '' ? $c[2] . ' - ' : '') . $c[1])); ?></th><?php } ?>
-        <th class="cab-grupo" colspan="<?php echo $n_gen + 1; ?>" style="background: <?php echo $fondo_cab; ?>;">TOTAL PARTICIPANTES</th>
-        <?php foreach ($fijas_fin as $c) { ?><th class="cab" rowspan="2"><?php echo $h($c); ?></th><?php } ?>
-    </tr>
-    <tr>
-        <?php foreach ($cols as $c) { foreach ($generos as $gen) { ?><th class="cab"><?php echo $h(te_genero_corto($gen)); ?></th><?php } } ?>
-        <?php foreach ($generos as $gen) { ?><th class="cab"><?php echo $h(te_genero_corto($gen)); ?></th><?php } ?><th class="cab">TOTAL</th>
-    </tr>
-    <?php $i = 0; $sum_h = 0; $sum_cols = []; $sum_gen = array_fill_keys(array_keys($generos), 0); $sum_t = 0;
-    foreach ($lista as $s) { $i++; $id = (int)$s['idteleeducacion']; $sum_h += (int)$s['duracion_minutos']; $sum_t += (int)$s['asistentes'];
-        $gen_ses = array_fill_keys(array_keys($generos), 0); ?>
-    <tr>
-        <td class="n"><?php echo $i; ?></td>
-        <td class="txt"><?php echo $h($s['codigo']); ?></td>
-        <td><?php echo $h(mb_strtoupper((string)$s['departamento'])); ?></td>
-        <td><?php echo $h(mb_strtoupper((string)$s['municipio'])); ?></td>
-        <td><?php echo $h(mb_strtoupper($s['establecimiento_salud'])); ?></td>
-        <td><?php echo $h(te_nombre($cat['actividades'], $s['idactividad_teleeducacion'])); ?></td>
-        <td><?php echo $h($s['nombre_actividad']); ?></td>
-        <td class="n txt"><?php echo $f_corta($s['fecha_sesion']); ?></td>
-        <td class="n txt"><?php echo te_hm($s['duracion_minutos']); ?></td>
-        <td><?php echo $h(te_nombre($cat['modalidades'], $s['idmodalidad_teleeducacion'])); ?></td>
-        <td><?php echo $h(te_nombre($cat['medios'], $s['idmedio_digital'])); ?></td>
-        <?php if ($tp['requiere_recursos']) { ?><td><?php echo $h(isset($recursos[$id]) ? implode(', ', $recursos[$id]) : ''); ?></td><?php } ?>
-        <?php foreach ($cols as $c) { foreach (array_keys($generos) as $idg) {
-            $v = isset($part[$id][$c[0]][$idg]) ? $part[$id][$c[0]][$idg] : 0;
-            $gen_ses[$idg] += $v; $sum_cols[$c[0]][$idg] = (isset($sum_cols[$c[0]][$idg]) ? $sum_cols[$c[0]][$idg] : 0) + $v; ?>
-        <td class="n"><?php echo $v; ?></td>
-        <?php } } ?>
-        <?php foreach ($gen_ses as $idg => $v) { $sum_gen[$idg] += $v; ?><td class="n"><?php echo $v; ?></td><?php } ?>
-        <td class="n"><b><?php echo (int)$s['asistentes']; ?></b></td>
-        <?php if ($ver_niveles) { ?><td><?php echo $h(te_nivel_sigla($link, isset($s['idnivel_telesalud']) ? $s['idnivel_telesalud'] : null)); ?></td><?php } ?>
-        <td><?php echo $h(mb_strtoupper(trim($s['nombre'] . ' ' . $s['paterno'] . ' ' . $s['materno']))); ?></td>
-        <td class="n txt"><?php echo $f_corta($s['fecha_registro']); ?></td>
-        <td class="n txt"><?php echo $h($s['hora_registro']); ?></td>
-        <td class="n txt"><?php echo $s['fecha_modificacion'] ? date('d/m/Y H:i', strtotime($s['fecha_modificacion'])) : ''; ?></td>
-    </tr>
-    <?php } ?>
-    <tr class="total">
-        <td colspan="8">TOTAL <?php echo $h($tp['nombre']); ?>: <?php echo $i . ($i === 1 ? ' SESIÓN' : ' SESIONES'); ?></td>
-        <td class="n txt"><?php echo te_hm($sum_h); ?></td>
-        <td colspan="<?php echo count($fijas) - 9; ?>"></td>
-        <?php foreach ($cols as $c) { foreach (array_keys($generos) as $idg) { ?><td class="n"><?php echo isset($sum_cols[$c[0]][$idg]) ? $sum_cols[$c[0]][$idg] : 0; ?></td><?php } } ?>
-        <?php foreach ($sum_gen as $v) { ?><td class="n"><?php echo $v; ?></td><?php } ?>
-        <td class="n"><?php echo $sum_t; ?></td>
-        <td colspan="<?php echo count($fijas_fin); ?>"></td>
-    </tr>
-    <?php } ?>
-</table>
-</body>
-</html>
+// ---------------------------------------------------------------------
+// UNA HOJA POR TIPO: detalle de sus sesiones
+// ---------------------------------------------------------------------
+// Ancho (puntos) de las columnas fijas
+$ancho_col = ['N°' => 30, 'CÓDIGO' => 95, 'DEPARTAMENTO' => 95, 'MUNICIPIO' => 110, 'ESTABLECIMIENTO' => 170, 'TIPO DE ACTIVIDAD' => 150, 'NOMBRE DE LA ACTIVIDAD' => 220,
+    'FECHA SESIÓN' => 70, 'DURACIÓN (H:MIN)' => 65, 'MODALIDAD' => 90, 'MEDIO DIGITAL' => 100, 'RECURSOS USADOS' => 160, 'NIVEL TELESALUD' => 110,
+    'REGISTRADO POR' => 190, 'CARGO ORGANIGRAMA' => 170, 'FECHA REGISTRO' => 70, 'HORA' => 50, 'MODIFICADO' => 95];
+foreach ($tipos as $idt => $tp) {
+    $lista = isset($por_tipo[$idt]) ? $por_tipo[$idt] : [];
+    $ih = $nueva_hoja($tp['nombre']);
+    // Columnas de participantes: ["idgrupo:iddetalle", nombre completo ("MÉDICOS GENERALES - CAJAS - CAJA NACIONAL DE SALUD")]
+    $cols = [];
+    foreach ($cols_tipo[$idt] as $fl) { $cols[] = [$fl['clave'], te_etiqueta($cat, $fl['idgrupo'], $fl['iddetalle'], ' - ')]; }
+    $fijas = $fijas_ini; if ($tp['requiere_recursos']) { $fijas[] = 'RECURSOS USADOS'; }
+    $n_cols = count($fijas) + (count($cols) + 1) * $n_gen + 1 + count($fijas_fin);
+    $fondo_cab = $mezcla($tp['color_hex'], .25);
+    $cab_grupo = $est(['b' => 1, 'al' => 'Center', 'bg' => $fondo_cab, 'fg' => '#34353d', 'wrap' => 1, 'borde' => 1]);
+
+    // Anchos: fijas según su nombre; participantes, angostas
+    $c = 1;
+    foreach ($fijas as $t) { $hojas[$ih]['anchos'][$c++] = isset($ancho_col[$t]) ? $ancho_col[$t] : 90; }
+    for ($i = 0; $i < (count($cols) + 1) * $n_gen + 1; $i++) { $hojas[$ih]['anchos'][$c++] = 48; }
+    foreach ($fijas_fin as $t) { $hojas[$ih]['anchos'][$c++] = isset($ancho_col[$t]) ? $ancho_col[$t] : 90; }
+
+    // Título con nombre, sesiones, tipo de asistentes y fecha
+    $f = 1;
+    $celda($ih, $f++, 1, $tp['nombre'] . '  ·  ' . count($lista) . (count($lista) === 1 ? ' SESIÓN' : ' SESIONES') . '  ·  ' . $tp['titulo_asistentes'], $sec($tp['color_hex']), $n_cols - 1);
+    $celda($ih, $f++, 1, $periodo_txt, $E['meta'], $n_cols - 1);
+    $f++;
+    if (!$lista) { $celda($ih, $f, 1, 'Sin sesiones en el periodo.', $E['meta'], $n_cols - 1); continue; }
+
+    // Encabezado en dos filas: fijas combinadas hacia abajo; cada grupo con sus columnas por género
+    $f1 = $f; $f2 = $f + 1; $c = 1;
+    $hojas[$ih]['altos'][$f1] = 66;   // nombres de grupo largos en dos o tres líneas
+    foreach ($fijas as $t) { $celda($ih, $f1, $c++, $t, $E['cab'], 0, 1); }
+    foreach ($cols as $col) {
+        $celda($ih, $f1, $c, mb_strtoupper($col[1]), $cab_grupo, $n_gen - 1);
+        foreach ($generos as $gen) { $celda($ih, $f2, $c++, te_genero_corto($gen), $E['cab']); }
+    }
+    $celda($ih, $f1, $c, 'TOTAL PARTICIPANTES', $cab_grupo, $n_gen);
+    foreach ($generos as $gen) { $celda($ih, $f2, $c++, te_genero_corto($gen), $E['cab']); } $celda($ih, $f2, $c++, 'TOTAL', $E['cab']);
+    foreach ($fijas_fin as $t) { $celda($ih, $f1, $c++, $t, $E['cab'], 0, 1); }
+    $f = $f2 + 1;
+
+    $i = 0; $sum_h = 0; $sum_cols = []; $sum_gen = array_fill_keys(array_keys($generos), 0); $sum_t = 0;
+    foreach ($lista as $s) {
+        $i++; $id = (int)$s['idteleeducacion']; $sum_h += (int)$s['duracion_minutos']; $sum_t += (int)$s['asistentes'];
+        $gen_ses = array_fill_keys(array_keys($generos), 0); $c = 1;
+        $celda($ih, $f, $c++, $i, $E['n']);
+        $celda($ih, $f, $c++, (string)$s['codigo'], $E['celda']);
+        $celda($ih, $f, $c++, mb_strtoupper((string)$s['departamento']), $E['celda']);
+        $celda($ih, $f, $c++, mb_strtoupper((string)$s['municipio']), $E['celda']);
+        $celda($ih, $f, $c++, mb_strtoupper(trim((string)$s['establecimiento_salud'])), $E['celda']);
+        $celda($ih, $f, $c++, te_nombre($cat['actividades'], $s['idactividad_teleeducacion']), $E['celda']);
+        $celda($ih, $f, $c++, (string)$s['nombre_actividad'], $E['celda_w']);
+        $celda($ih, $f, $c++, $f_corta($s['fecha_sesion']), $E['n']);
+        $celda($ih, $f, $c++, te_hm($s['duracion_minutos']), $E['n']);
+        $celda($ih, $f, $c++, te_nombre($cat['modalidades'], $s['idmodalidad_teleeducacion']), $E['celda']);
+        $celda($ih, $f, $c++, te_nombre($cat['medios'], $s['idmedio_digital']), $E['celda']);
+        if ($tp['requiere_recursos']) { $celda($ih, $f, $c++, isset($recursos[$id]) ? implode(', ', $recursos[$id]) : '', $E['celda_w']); }
+        foreach ($cols as $col) {
+            foreach (array_keys($generos) as $idg) {
+                $v = isset($part[$id][$col[0]][$idg]) ? $part[$id][$col[0]][$idg] : 0;
+                $gen_ses[$idg] += $v; $sum_cols[$col[0]][$idg] = (isset($sum_cols[$col[0]][$idg]) ? $sum_cols[$col[0]][$idg] : 0) + $v;
+                $celda($ih, $f, $c++, $v, $E['n']);
+            }
+        }
+        foreach ($gen_ses as $idg => $v) { $sum_gen[$idg] += $v; $celda($ih, $f, $c++, $v, $E['n']); }
+        $celda($ih, $f, $c++, (int)$s['asistentes'], $E['n_b']);
+        if ($ver_niveles) { $celda($ih, $f, $c++, te_nivel_sigla($link, isset($s['idnivel_telesalud']) ? $s['idnivel_telesalud'] : null), $E['celda']); }
+        $celda($ih, $f, $c++, mb_strtoupper(trim(preg_replace('/\s+/u', ' ', $s['nombre'] . ' ' . $s['paterno'] . ' ' . $s['materno']))), $E['celda']);
+        $celda($ih, $f, $c++, mb_strtoupper(trim(preg_replace('/\s+/u', ' ', (string)$s['cargo_organigrama_reg']))), $E['celda']);
+        $celda($ih, $f, $c++, $f_corta($s['fecha_registro']), $E['n']);
+        $celda($ih, $f, $c++, (string)$s['hora_registro'], $E['n']);
+        $celda($ih, $f, $c++, $s['fecha_modificacion'] ? date('d-m-Y H:i', strtotime($s['fecha_modificacion'])) : '', $E['n']);
+        $f++;
+    }
+    // Encabezado fijo y autofiltro sobre las sesiones (sin la fila de total)
+    $hojas[$ih]['congelar'] = $f2;
+    $hojas[$ih]['filtro'] = [$f2, 1, $f - 1, $n_cols];
+    // Fila de total
+    $celda($ih, $f, 1, 'TOTAL ' . $tp['nombre'] . ': ' . $i . ($i === 1 ? ' SESIÓN' : ' SESIONES'), $E['tot'], 7);
+    $celda($ih, $f, 9, te_hm($sum_h), $E['tot_n']);
+    $celda($ih, $f, 10, '', $E['tot'], count($fijas) - 10);
+    $c = count($fijas) + 1;
+    foreach ($cols as $col) { foreach (array_keys($generos) as $idg) { $celda($ih, $f, $c++, isset($sum_cols[$col[0]][$idg]) ? $sum_cols[$col[0]][$idg] : 0, $E['tot_n']); } }
+    foreach ($sum_gen as $v) { $celda($ih, $f, $c++, $v, $E['tot_n']); }
+    $celda($ih, $f, $c++, $sum_t, $E['tot_n']);
+    $celda($ih, $f, $c, '', $E['tot'], count($fijas_fin) - 1);
+}
+
+// ---------------------------------------------------------------------
+// SALIDA
+// ---------------------------------------------------------------------
+$x = function ($s) { return str_replace(["\r\n", "\n", "\r"], '&#10;', htmlspecialchars((string)$s, ENT_QUOTES | ENT_XML1, 'UTF-8')); };
+header('Content-type: application/vnd.ms-excel; charset=UTF-8');
+header('Content-Disposition: attachment; filename=EXTRACTO_TELEEDUCACION_' . date('Y-m-d') . '.xls');
+header('Pragma: no-cache');
+header('Expires: 0');
+tm_salida_excel_compacta();
+echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<?mso-application progid="Excel.Sheet"?>' . "\n";
+echo '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" xmlns:html="http://www.w3.org/TR/REC-html40">';
+echo '<Styles><Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Center"/><Font ss:FontName="Arial" ss:Size="10"/></Style>';
+foreach ($estilos as $st) {
+    $p = $st['p'];
+    echo '<Style ss:ID="' . $st['id'] . '">';
+    echo '<Alignment ss:Vertical="Center"' . (isset($p['al']) ? ' ss:Horizontal="' . $p['al'] . '"' : '') . (!empty($p['wrap']) ? ' ss:WrapText="1"' : '') . '/>';
+    if (!empty($p['borde'])) {
+        echo '<Borders>';
+        foreach (['Bottom', 'Left', 'Right', 'Top'] as $b) { echo '<Border ss:Position="' . $b . '" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#B7B9CC"/>'; }
+        echo '</Borders>';
+    }
+    echo '<Font ss:FontName="Arial" ss:Size="' . (isset($p['sz']) ? (int)$p['sz'] : 10) . '"' . (!empty($p['b']) ? ' ss:Bold="1"' : '') . (isset($p['fg']) ? ' ss:Color="' . $p['fg'] . '"' : '') . '/>';
+    if (isset($p['bg'])) { echo '<Interior ss:Color="' . $p['bg'] . '" ss:Pattern="Solid"/>'; }
+    echo '</Style>';
+}
+echo '</Styles>';
+foreach ($hojas as $hj) {
+    echo '<Worksheet ss:Name="' . $x($hj['nombre']) . '"><Table>';
+    foreach ($hj['anchos'] as $c => $w) { echo '<Column ss:Index="' . $c . '" ss:Width="' . $w . '"/>'; }
+    ksort($hj['filas']);
+    foreach ($hj['filas'] as $nf => $fila) {
+        ksort($fila);
+        echo '<Row ss:Index="' . $nf . '"' . (isset($hj['altos'][$nf]) ? ' ss:AutoFitHeight="0" ss:Height="' . $hj['altos'][$nf] . '"' : '') . '>';
+        foreach ($fila as $nc => $cl) {
+            list($v, $s, $der, $aba) = $cl;
+            echo '<Cell ss:Index="' . $nc . '" ss:StyleID="' . $s . '"' . ($der > 0 ? ' ss:MergeAcross="' . $der . '"' : '') . ($aba > 0 ? ' ss:MergeDown="' . $aba . '"' : '') . '>';
+            if (is_int($v) || is_float($v)) { echo '<Data ss:Type="Number">' . $v . '</Data>'; }
+            elseif ($v !== '') { echo '<Data ss:Type="String">' . $x($v) . '</Data>'; }
+            echo '</Cell>';
+        }
+        echo '</Row>';
+    }
+    echo '</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel">';
+    if ($hj['congelar'] > 0) {
+        echo '<FreezePanes/><FrozenNoSplit/><SplitHorizontal>' . $hj['congelar'] . '</SplitHorizontal><TopRowBottomPane>' . $hj['congelar'] . '</TopRowBottomPane><ActivePane>2</ActivePane>';
+    }
+    echo '</WorksheetOptions>';
+    if ($hj['filtro']) { list($r1, $c1, $r2, $c2) = $hj['filtro']; echo '<AutoFilter x:Range="R' . $r1 . 'C' . $c1 . ':R' . $r2 . 'C' . $c2 . '" xmlns="urn:schemas-microsoft-com:office:excel"/>'; }
+    echo '</Worksheet>';
+}
+echo '</Workbook>';

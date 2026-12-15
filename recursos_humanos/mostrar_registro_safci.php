@@ -350,6 +350,24 @@ $row_ac    = mysqli_fetch_array($result_ac);
                     </select>
                     </div>
                 </div>
+                <?php
+                // Nivel de Telesalud: solo para el PERSONAL TELESALUD (se asigna en Datos laborales)
+                include_once(__DIR__ . "/inc_nivel_telesalud.php");
+                if ((int)$row_l[16] === NT_CARGO_TELESALUD && nt_disponible($link)) {
+                    $nt_r = nt_q($link, "SELECT idnivel_telesalud FROM dato_laboral WHERE iddato_laboral = '" . (int)$row_l[0] . "'");
+                    $nt_f = $nt_r ? mysqli_fetch_row($nt_r) : null;
+                    $nt_lista = nt_niveles($link);
+                    $nt_txt = ($nt_f && $nt_f[0] !== null && isset($nt_lista[(int)$nt_f[0]])) ? $nt_lista[(int)$nt_f[0]]['nombre'] : 'SIN ASIGNAR (actualícelo en Datos laborales)';
+                ?>
+                <div class="form-group row">
+                    <div class="col-sm-3">
+                    <h6 class="text-primary">NIVEL DE TELESALUD:</h6>
+                    </div>
+                    <div class="col-sm-9">
+                    <input type="text" class="form-control" value="<?php echo htmlspecialchars($nt_txt, ENT_QUOTES, 'UTF-8'); ?>" disabled>
+                    </div>
+                </div>
+                <?php } ?>
                 <div class="form-group row">
                     <div class="col-sm-3">
                     <h6 class="text-primary">CARGO (DE ACUERDO A MEMORÁNDUM DE DESIGNACIÓN):</h6>
