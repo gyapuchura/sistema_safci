@@ -2,7 +2,7 @@
 <?php 
 include("../inc.config.php");
 
-$gestion_ss     =  $_SESSION['gestion_ss'];
+$gestion_ss          = $_SESSION['gestion_ss'];
 $idsospecha_diag_nal = $_POST["sospecha_diag_nal"];
 
 $sql_sos = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag='$idsospecha_diag_nal' ";

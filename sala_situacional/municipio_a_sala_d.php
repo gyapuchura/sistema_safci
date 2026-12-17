@@ -2,21 +2,26 @@
 <?php include("../inc.config.php");
 $gestion = date("Y");
 
-$idmunicipio = $_GET['idmunicipio'];
+$idmunicipio = isset($_GET['idmunicipio']) ? (int)$_GET['idmunicipio'] : 0;
 
 $sql_cord = "  SELECT area_influencia.idarea_influencia, tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia, area_influencia.latitud, area_influencia.longitud  ";
 $sql_cord.= "  FROM area_influencia, tipo_area_influencia, establecimiento_salud WHERE area_influencia.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud  ";
-$sql_cord.= "  AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND establecimiento_salud.idmunicipio='$idmunicipio' ORDER BY area_influencia.idarea_influencia DESC LIMIT 1 ";
+$sql_cord.= "  AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND establecimiento_salud.idmunicipio = $idmunicipio ORDER BY area_influencia.idarea_influencia DESC LIMIT 1 ";
 $result_cord = mysqli_query($link,$sql_cord);
-$row_cord = mysqli_fetch_array($result_cord);
+$row_cord = $result_cord ? mysqli_fetch_array($result_cord) : null;
 
-$sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio='$idmunicipio'  ";
+$sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio = $idmunicipio ";
 $result_mun = mysqli_query($link,$sql_mun);
-$row_mun = mysqli_fetch_array($result_mun);
+$row_mun = $result_mun ? mysqli_fetch_array($result_mun) : null;
+$nombre_municipio = $row_mun ? $row_mun[1] : '';
 
-$latitud_c  = $row_cord[3];
-$longitud_c = $row_cord[4];
-$zoom_c     = "13";
+/* Coordenadas a mostrar en el encabezado (tal como están en la BD) */
+$latitud_txt  = $row_cord ? $row_cord[3] : '';
+$longitud_txt = $row_cord ? $row_cord[4] : '';
+/* Si no hay coordenadas de referencia, centramos el mapa en Bolivia para no romper el JavaScript */
+$latitud_c  = ($row_cord && is_numeric($row_cord[3])) ? (float)$row_cord[3] : -16.5;
+$longitud_c = ($row_cord && is_numeric($row_cord[4])) ? (float)$row_cord[4] : -64.5;
+$zoom_c     = ($row_cord && is_numeric($row_cord[3])) ? "13" : "6";
 ?>
 
 <!DOCTYPE html>
@@ -43,7 +48,146 @@ $zoom_c     = "13";
 
 </head>
 
-<body id="page-top">
+<body id="page-top" class="bloqueado">
+
+<style>
+    #pantalla-carga {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background-color: rgba(255, 255, 255, 0.95);
+        z-index: 9999999;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        transition: opacity 0.5s ease;
+        font-family: Arial, sans-serif;
+    }
+    .spinner-loader {
+        width: 60px;
+        height: 60px;
+        border: 6px solid #f3f3f3;
+        border-top: 6px solid #7cb5ec; /* Turquesa corporativo de referencias */
+        border-radius: 50%;
+        animation: girar 1s linear infinite;
+        margin-bottom: 20px;
+    }
+    .texto-loader {
+        color: #7cb5ec;
+        font-size: 18px;
+        font-weight: bold;
+        letter-spacing: 1px;
+    }
+    @keyframes girar {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+    body.bloqueado { overflow: hidden; }
+</style>
+<div id="pantalla-carga">
+    <div class="spinner-loader"></div>
+    <div class="texto-loader">Procesando SALA SITUACIONAL MUNICIPAL, por favor espere...</div>
+</div>
+
+<?php
+/* Enviamos la pantalla de carga al navegador ANTES de ejecutar las consultas */
+if (ob_get_level() == 0) ob_start();
+echo str_pad('', 4096); // Relleno de 4KB para forzar el vaciado en servidores con GZIP
+ob_flush();
+flush();
+
+/* ================= CONSULTAS (optimizadas) ================= */
+
+/* Encabezado: áreas de influencia y establecimientos en UNA consulta
+   (el +MAX(... IS NULL) cuenta NULL como un grupo, igual que el GROUP BY original) */
+$sql_h = " SELECT COUNT(DISTINCT idarea_influencia)       + IFNULL(MAX(idarea_influencia IS NULL), 0)       AS areas,
+                  COUNT(DISTINCT idestablecimiento_salud) + IFNULL(MAX(idestablecimiento_salud IS NULL), 0) AS establecimientos
+           FROM carpeta_familiar
+           WHERE estado = 'CONSOLIDADO' AND idmunicipio = $idmunicipio ";
+$row_h = mysqli_fetch_assoc(mysqli_query($link, $sql_h));
+$areas_influencia = (int)$row_h['areas'];
+$establecimientos = (int)$row_h['establecimientos'];
+
+/* Habitantes carpetizados en el municipio */
+$sql_int = " SELECT COUNT(*) FROM carpeta_familiar c
+             INNER JOIN integrante_cf i ON i.idcarpeta_familiar = c.idcarpeta_familiar
+             WHERE c.estado = 'CONSOLIDADO' AND c.idmunicipio = $idmunicipio ";
+$row_int = mysqli_fetch_array(mysqli_query($link, $sql_int));
+$integrantes_cf = number_format((int)$row_int[0], 0, '.', '.');
+
+/* Área intersectorial (la tabla puede no existir en algunas bases: se controla el error) */
+$result_gp = mysqli_query($link, " SELECT idgestion_participativa FROM gestion_participativa WHERE idmunicipio = $idmunicipio LIMIT 1 ");
+$tiene_gestion_participativa = ($result_gp && mysqli_num_rows($result_gp) > 0);
+
+/* ---- Marcadores de áreas de influencia: antes 3 consultas POR ÁREA, ahora 3 consultas en total ---- */
+$areas = array();
+$sql5 = " SELECT carpeta_familiar.idarea_influencia, tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia, area_influencia.latitud, area_influencia.longitud, carpeta_familiar.idusuario   ";
+$sql5.= " FROM carpeta_familiar, area_influencia, tipo_area_influencia WHERE carpeta_familiar.idarea_influencia=area_influencia.idarea_influencia ";
+$sql5.= " AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND carpeta_familiar.idmunicipio = $idmunicipio GROUP BY carpeta_familiar.idarea_influencia ";
+$result5 = mysqli_query($link, $sql5);
+while ($row5 = mysqli_fetch_array($result5)) {
+    $areas[] = $row5;
+}
+
+$area_habitantes = array();  // idarea_influencia => integrantes en carpetas consolidadas
+$area_familias   = array();  // idarea_influencia => carpetas consolidadas
+$medicos         = array();  // idusuario => nombre completo
+
+if (!empty($areas)) {
+    $ids_area = array();
+    $ids_usr  = array();
+    foreach ($areas as $a) {
+        $ids_area[] = (int)$a[0];
+        if ($a[5] !== null && $a[5] !== '') $ids_usr[] = (int)$a[5];
+    }
+    $ids_area = implode(',', array_unique($ids_area));
+
+    /* Habitantes y familias por área de influencia */
+    $sql6 = " SELECT c.idarea_influencia,
+                     COUNT(i.idintegrante_cf)             AS habitantes,
+                     COUNT(DISTINCT c.idcarpeta_familiar) AS familias
+              FROM carpeta_familiar c
+              LEFT JOIN integrante_cf i ON i.idcarpeta_familiar = c.idcarpeta_familiar
+              WHERE c.estado = 'CONSOLIDADO' AND c.idarea_influencia IN ($ids_area)
+              GROUP BY c.idarea_influencia ";
+    $result6 = mysqli_query($link, $sql6);
+    while ($row6 = mysqli_fetch_assoc($result6)) {
+        $area_habitantes[(int)$row6['idarea_influencia']] = (int)$row6['habitantes'];
+        $area_familias[(int)$row6['idarea_influencia']]   = (int)$row6['familias'];
+    }
+
+    /* Nombre del médico de cada área */
+    if (!empty($ids_usr)) {
+        $ids_usr = implode(',', array_unique($ids_usr));
+        $sql10 = " SELECT usuarios.idusuario, nombre.nombre, nombre.paterno, nombre.materno
+                   FROM usuarios INNER JOIN nombre ON usuarios.idnombre = nombre.idnombre
+                   WHERE usuarios.idusuario IN ($ids_usr) ";
+        $result10 = mysqli_query($link, $sql10);
+        while ($row10 = mysqli_fetch_array($result10)) {
+            $medicos[(int)$row10[0]] = $row10[1]." ".$row10[2]." ".$row10[3];
+        }
+    }
+}
+
+/* ---- Marcadores de establecimientos de salud (una sola consulta, igual que antes) ---- */
+$establecimientos_mapa = array();
+$sql4 = " SELECT carpeta_familiar.idestablecimiento_salud, establecimiento_salud.establecimiento_salud, nivel_establecimiento.nivel_establecimiento, tipo_establecimiento.tipo_establecimiento, ";
+$sql4.= " establecimiento_salud.latitud, establecimiento_salud.longitud, establecimiento_salud.idtipo_establecimiento FROM carpeta_familiar, establecimiento_salud, nivel_establecimiento, tipo_establecimiento  ";
+$sql4.= " WHERE carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND  establecimiento_salud.idnivel_establecimiento=nivel_establecimiento.idnivel_establecimiento ";
+$sql4.= " AND establecimiento_salud.idtipo_establecimiento=tipo_establecimiento.idtipo_establecimiento  AND establecimiento_salud.latitud !='' ";
+$sql4.= "  AND establecimiento_salud.longitud !='' AND carpeta_familiar.idmunicipio = $idmunicipio GROUP BY carpeta_familiar.idestablecimiento_salud  ";
+$result4 = mysqli_query($link, $sql4);
+while ($row4 = mysqli_fetch_array($result4)) {
+    $establecimientos_mapa[] = $row4;
+}
+
+/* Ícono según el tipo de establecimiento (mismo criterio que el switch original) */
+$iconos_tipo = array(3 => 'Ambulatorio', 4 => 'Internacion', 5 => 'Integral', 10 => 'Vecinal',
+                     11 => 'Hospital_gen', 12 => 'Hospital_seg', 18 => 'Puesto_salud');
+?>
 
     <!-- Page Wrapper -->
     <div id="wrapper">
@@ -72,36 +216,12 @@ $zoom_c     = "13";
                         <div class="my-2"></div>
 
                         <h4 class="m-0 font-weight-bold text-primary">SALA SITUACIONAL DE SALUD</h4>
-                        <h2 class="m-0 font-weight-bold text-info">MUNICIPIO : <?php echo mb_strtoupper($row_mun[1]);?></h2>
+                        <h2 class="m-0 font-weight-bold text-info">MUNICIPIO : <?php echo htmlspecialchars(mb_strtoupper($nombre_municipio));?></h2>
                         </br>
-                        <?php
-                        $sql_int =" SELECT count(integrante_cf.idintegrante_cf) FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                        $sql_int.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-                        $result_int = mysqli_query($link,$sql_int);
-                        $row_int = mysqli_fetch_array($result_int);  
-                        $integrantes = $row_int[0];
-
-                        $integrantes_cf   = number_format($integrantes, 0, '.', '.');
-                        ?>
                         <h6 class="m-0 font-weight-bold text-primary">N° DE HABITANTES CARPETIZADOS EN EL MUNICIPIO = <?php echo $integrantes_cf;?></h6>
-
-                        <?php
-                        $sql_af =" SELECT idarea_influencia FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND idmunicipio='$idmunicipio' ";
-                        $sql_af.=" GROUP BY idarea_influencia ";
-                        $result_af = mysqli_query($link,$sql_af);
-                        $row_af = mysqli_num_rows($result_af);  
-                        $areas_influencia = $row_af;
-                        ?>
-                        <h6 class="m-0 font-weight-bold text-primary">N° DE ÁREAS DE INFLUENCIA EN EL MUNICIPIO = <?php echo $areas_influencia;?></h6>                  
-
-                        <?php
-                        $sql_mun =" SELECT idestablecimiento_salud FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND idmunicipio='$idmunicipio' GROUP BY idestablecimiento_salud  ";
-                        $result_mun = mysqli_query($link,$sql_mun);
-                        $establecimientos = mysqli_num_rows($result_mun);  
-                        ?>
+                        <h6 class="m-0 font-weight-bold text-primary">N° DE ÁREAS DE INFLUENCIA EN EL MUNICIPIO = <?php echo $areas_influencia;?></h6>
                         <h6 class="m-0 font-weight-bold text-primary">N° DE ESTABLECIMIENTOS DE SALUD EN EL MUNICIPIO = <?php echo $establecimientos;?></h6>
-
-                        <h6 class="m-0 font-weight-bold text-info">COORDENADAS: <?php echo $latitud_c;?> <?php echo $longitud_c;?></h6>
+                        <h6 class="m-0 font-weight-bold text-info">COORDENADAS: <?php echo htmlspecialchars($latitud_txt);?> <?php echo htmlspecialchars($longitud_txt);?></h6>
                     </div> 
                      
                 <div class="card-body">
@@ -426,24 +546,12 @@ $zoom_c     = "13";
                             <div class="card-body">
                                 <div class="row no-gutters align-items-center">
                                     <div class="col mr-2">
-<?php
-
-        $sql =" SELECT idgestion_participativa FROM gestion_participativa WHERE idmunicipio = '$idmunicipio' ";
-        $result = mysqli_query($link,$sql);
-        if ($row = mysqli_fetch_array($result)){
-        mysqli_field_seek($result,0);
-        while ($field = mysqli_fetch_field($result)){
-        } do {
-        ?>
+<?php if ($tiene_gestion_participativa) { ?>
             <a href="gestion_participativa_sala_mun.php?idmunicipio=<?php echo $idmunicipio;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1000,height=860,scrollbars=YES,top=50,left=100'); return false;">                                        
             <div class="text-xm font-weight-bold text-success text-uppercase mb-1">
                 ÁREA INTERSECTORIAL</div>
             </a>
-        <?php
-        }
-        while ($row = mysqli_fetch_array($result));
-        } else {
-            ?>
+        <?php } else { ?>
 
             <div class="text-xm font-weight-bold text-danger text-uppercase mb-1">
                 SIN INFORMACIÓN DE ÁREA INTERSECTORIAL</div>
@@ -482,18 +590,16 @@ $zoom_c     = "13";
     </a>
 
     <!-- Bootstrap core JavaScript-->
-    <script src="vendor/jquery/jquery.min.js"></script>
-    <script src="vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+    <script src="../vendor/jquery/jquery.min.js"></script>
+    <script src="../vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 
     <!-- Core plugin JavaScript-->
-    <script src="vendor/jquery-easing/jquery.easing.min.js"></script>
+    <script src="../vendor/jquery-easing/jquery.easing.min.js"></script>
 
     <!-- Custom scripts for all pages-->
-    <script src="js/sb-admin-2.min.js"></script>
+    <script src="../js/sb-admin-2.min.js"></script>
 
-    
-  <script type="text/javascript" src="../js/municipios.js"></script>
-    <script type="text/javascript" src="../js/establecimientos.js"></script>
+    <!-- Se quitaron municipios.js (21,9 MB) y establecimientos.js (0,9 MB): esta página no los utiliza -->
 
     <script>
         var mapbox_url = 'https://api.mapbox.com/styles/v1/{id}/tiles/{z}/{x}/{y}?access_token=pk.eyJ1Ijoiam9ubnltY2N1bGxhZ2giLCJhIjoiY2xsYzdveWh4MGhwcjN0cXV5Z3BwMXA1dCJ9.QoEHzPNq9DtTRrdtXfOdrw';
@@ -595,7 +701,7 @@ $zoom_c     = "13";
 
         var lyr_streets   = L.tileLayer(mapbox_url, {id: 'safci', maxZoom: 18, tileSize: 512, zoomOffset: -1, attribution: mapbox_attribution});
         var lyr_satellite = L.tileLayer(esri_url, {id: 'safci', maxZoom: 19, tileSize: 512, zoomOffset: -1, attribution: esri_attribution});
-        var marker = L.marker([<?php echo $latitud_c;?>, <?php echo $longitud_c;?>],{icon: Icono} ).bindPopup('<?php echo "Municipio : ".$row_mun[1];?>');
+        var marker = L.marker([<?php echo $latitud_c;?>, <?php echo $longitud_c;?>],{icon: Icono} ).bindPopup(<?php echo json_encode("Municipio : ".$nombre_municipio, JSON_UNESCAPED_UNICODE);?>);
 
     
         var lg_markers = L.layerGroup([marker]);
@@ -624,137 +730,50 @@ $zoom_c     = "13";
             attribution: 'PROGRAMA SAFCI-MI SALUD'
         }).addTo(map);
 
-                    <?php
-            /****** Areas de influencia del Establecimiento de salud *********/
-            $numero5 = 0;
-            $sql5 = " SELECT carpeta_familiar.idarea_influencia, tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia, area_influencia.latitud, area_influencia.longitud, carpeta_familiar.idusuario   ";
-            $sql5.= " FROM carpeta_familiar, area_influencia, tipo_area_influencia WHERE carpeta_familiar.idarea_influencia=area_influencia.idarea_influencia ";
-            $sql5.= " AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND carpeta_familiar.idmunicipio='$idmunicipio' GROUP BY carpeta_familiar.idarea_influencia ";
-            $result5 = mysqli_query($link,$sql5);
-            $total5 = mysqli_num_rows($result5);
-            if ($row5 = mysqli_fetch_array($result5)){
-            mysqli_field_seek($result5,0);
-            while ($field5 = mysqli_fetch_field($result5)){
-            } do {
+<?php
+/****** Marcadores de áreas de influencia *********/
+foreach ($areas as $row5) {
+    if (!is_numeric($row5[3]) || !is_numeric($row5[4])) continue; // sin coordenadas válidas no se dibuja
+    $idarea     = (int)$row5[0];
+    $habitantes = isset($area_habitantes[$idarea]) ? $area_habitantes[$idarea] : 0;
+    $familias   = isset($area_familias[$idarea])   ? $area_familias[$idarea]   : 0;
+    $medico     = ($row5[5] !== null && isset($medicos[(int)$row5[5]])) ? $medicos[(int)$row5[5]] : '  ';
+    $popup = '<p>'.htmlspecialchars($row5[1]).' : '.htmlspecialchars($row5[2]).'</p>'
+           . '<p>Habitantes Carpetizados : '.$habitantes.'</p>'
+           . '<p>Familias Carpetizadas : '.$familias.'</p>'
+           . '<p>Médico : '.htmlspecialchars($medico).'</p>';
+?>
+        L.marker([<?php echo (float)$row5[3];?>, <?php echo (float)$row5[4];?>], {icon: Icono}).addTo(map).bindPopup(<?php echo json_encode($popup, JSON_UNESCAPED_UNICODE);?>);
+<?php
+}
 
+/****** Marcadores de establecimientos de salud *********/
+foreach ($establecimientos_mapa as $row4) {
+    if (!is_numeric($row4[4]) || !is_numeric($row4[5])) continue;
+    $tipo  = (int)$row4[6];
+    $icono = isset($iconos_tipo[$tipo]) ? $iconos_tipo[$tipo] : 'Establecim';
+    $popup = '<p>Establecimiento : '.htmlspecialchars($row4[1]).'</p>'
+           . '<p>'.htmlspecialchars($row4[2]).'</p>'
+           . '<p>Tipo : '.htmlspecialchars($row4[3]).'</p>'
+           . '<p><a href="establecimiento_a_sala_s.php?idestablecimiento_salud='.(int)$row4[0].'" target="_blank" '
+           . 'onclick="window.open(this.href, this.target, \'width=1400,height=900,scrollbars=YES,top=30,left=150\'); return false;">SALA SITUACIONAL</a></p>';
+?>
+        L.marker([<?php echo (float)$row4[4];?>, <?php echo (float)$row4[5];?>], {icon: <?php echo $icono;?>}).addTo(map).bindPopup(<?php echo json_encode($popup, JSON_UNESCAPED_UNICODE);?>);
+<?php
+}
+?>
 
-                    $sql6 = " SELECT count(integrante_cf.idintegrante_cf) FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql6.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$row5[0]' ";
-                    $result6 = mysqli_query($link,$sql6);
-                    $row6 = mysqli_fetch_array($result6);
-                    $habitamtes = $row6[0];
-
-                    $sql7 = " SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE carpeta_familiar.estado='CONSOLIDADO' AND idarea_influencia='$row5[0]' ";
-                    $result7 = mysqli_query($link,$sql7);
-                    $row7 = mysqli_fetch_array($result7);
-                    $familias = $row7[0];
-
-                    $sql10 = " SELECT nombre.nombre, nombre.paterno, nombre.materno FROM carpeta_familiar, usuarios, nombre WHERE carpeta_familiar.idusuario=usuarios.idusuario ";
-                    $sql10.= " AND usuarios.idnombre=nombre.idnombre AND carpeta_familiar.idusuario='$row5[5]' LIMIT 1 ";
-                    $result10 = mysqli_query($link,$sql10);
-                    $row10 = mysqli_fetch_array($result10);
-
-                    $medico = $row10[0]." ".$row10[1]." ".$row10[2];
-
-
-                ?>
-
-        L.marker([<?php echo $row5[3];?>, <?php echo $row5[4];?>], {icon: Icono}).addTo(map).bindPopup("<?php echo '<p>'.$row5[1].' : '.$row5[2].'</p><p>Habitantes Carpetizados : '.$habitamtes.'</p><p>Familias Carpetizadas : '.$familias.'</p><p>Médico : '.$medico.'</p>';?>")
-
-            <?php 
-            $numero5++;
-            } while ($row5 = mysqli_fetch_array($result5));
-            } else {
-            }
-            ?>
- 
-        <?php
-            /****** Areas de influencia del Establecimiento de salud *********/
-            $numero4 = 0;
-            $sql4 = " SELECT carpeta_familiar.idestablecimiento_salud, establecimiento_salud.establecimiento_salud, nivel_establecimiento.nivel_establecimiento, tipo_establecimiento.tipo_establecimiento, ";
-            $sql4.= " establecimiento_salud.latitud, establecimiento_salud.longitud, establecimiento_salud.idtipo_establecimiento FROM carpeta_familiar, establecimiento_salud, nivel_establecimiento, tipo_establecimiento  ";
-            $sql4.= " WHERE carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND  establecimiento_salud.idnivel_establecimiento=nivel_establecimiento.idnivel_establecimiento ";
-            $sql4.= " AND establecimiento_salud.idtipo_establecimiento=tipo_establecimiento.idtipo_establecimiento  AND establecimiento_salud.latitud !='' ";
-            $sql4.= "  AND establecimiento_salud.longitud !='' AND carpeta_familiar.idmunicipio = '$idmunicipio' GROUP BY carpeta_familiar.idestablecimiento_salud  ";
-            $result4 = mysqli_query($link,$sql4);
-            $total4 = mysqli_num_rows($result4);
-            if ($row4 = mysqli_fetch_array($result4)){
-            mysqli_field_seek($result4,0);
-            while ($field4 = mysqli_fetch_field($result4)){
-            } do {
-                ?>
-        L.marker([<?php echo $row4[4];?>, <?php echo $row4[5];?>], {icon: 
-
-<?php   
-    switch ($row4[6]) {
-        case 1:
-            echo "Establecim";
-            break;
-        case 2:
-            echo "Establecim";
-            break;
-        case 3:
-            echo "Ambulatorio";
-            break;
-        case 4:
-            echo "Internacion";
-            break;
-        case 5:
-            echo "Integral";
-            break;
-        case 6:
-            echo "Establecim";
-            break;
-        case 7:
-            echo "Establecim";
-            break;
-        case 8:
-            echo "Establecim";
-            break;
-        case 9:
-            echo "Establecim";
-            break;
-        case 10:
-            echo "Vecinal";
-            break;
-        case 11:
-            echo "Hospital_gen";
-            break;
-        case 12:
-            echo "Hospital_seg";
-            break;
-        case 13:
-            echo "Establecim";
-            break;
-        case 14:
-            echo "Establecim";
-            break;
-        case 15:
-            echo "Establecim";
-            break;
-        case 16:
-            echo "Establecim";
-            break;
-        case 17:
-            echo "Establecim";
-            break;
-        case 18:
-            echo "Puesto_salud";
-            break;
-        case 19:
-            echo "Establecim";
-            break;
-        case 20:
-            echo "Establecim";
-            break;
-    }  ?> 
-        }).addTo(map).bindPopup("<?php echo '<p>Establecimiento : '.$row4[1].'</p><p>'.$row4[2].'</p><p>Tipo : '.$row4[3].'</p><p><a href=establecimiento_a_sala_s.php?idestablecimiento_salud='.$row4[0].' onClick=window.open(this.href, this.target, width=1000,height=650,scrollbars=YES,top=50,left=300); return false;>SALA SITUACIONAL</a></p> ';?>")
-            <?php 
-            $numero4++;
-            } while ($row4 = mysqli_fetch_array($result4));
-            } else {
-            }
-            ?>
+    // Ocultamos la pantalla de carga cuando TODO ha cargado
+    window.addEventListener('load', function() {
+        var loader = document.getElementById('pantalla-carga');
+        if (loader) {
+            loader.style.opacity = '0';
+            setTimeout(function() {
+                loader.style.display = 'none';
+                document.body.classList.remove('bloqueado');
+            }, 500);
+        }
+    });
     </script>
 
 </body>
