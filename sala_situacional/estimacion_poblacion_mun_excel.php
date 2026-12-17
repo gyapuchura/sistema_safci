@@ -1,18 +1,41 @@
-<?php	
+<?php
 header('Content-type: application/vnd.ms-excel');
 header("Content-Disposition: attachment; filename=REPORTE POBLACION MUNICIPIO.xls");
 header("Pragma: no-cache");
 header("Expires: 0");?>
 <?php include("../cabf.php");?>
 <?php include("../inc.config.php");?>
-<?php 
+<?php include("estimacion_poblacion_funciones.php");?>
+<?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram				= date("Ymd");
 $fecha 					= date("Y-m-d");
 $gestion                = date("Y");
 
-$idmunicipio = $_POST['idmunicipio'];
+$idmunicipio = isset($_POST['idmunicipio']) ? (int)$_POST['idmunicipio'] : 0;
 
+/* ================= CONSULTAS (optimizadas; mismo cálculo que la página) ================= */
+$result = mysqli_query($link, " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio = $idmunicipio ");
+$row_mun = $result ? mysqli_fetch_array($result) : null;
+
+$grupos = ep_grupos_etareos($link);
+
+$establecimientos = array();
+if ($row_mun) {
+    $sql_est =" SELECT carpeta_familiar.idestablecimiento_salud, establecimiento_salud.establecimiento_salud FROM establecimiento_salud, carpeta_familiar ";
+    $sql_est.=" WHERE carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio = $idmunicipio GROUP BY carpeta_familiar.idestablecimiento_salud ORDER BY establecimiento_salud.establecimiento_salud ";
+    $result_est = mysqli_query($link, $sql_est);
+    while ($row_est = mysqli_fetch_array($result_est)) {
+        $establecimientos[] = $row_est;
+    }
+}
+
+$conteo = array();
+if (!empty($grupos) && !empty($establecimientos)) {
+    $ids = array();
+    foreach ($establecimientos as $e) $ids[] = $e[0];
+    $conteo = ep_conteo_por_edad($link, 'idestablecimiento_salud', $ids);
+}
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -22,7 +45,7 @@ $idmunicipio = $_POST['idmunicipio'];
     <title>ESTIMACION POBLACIONAL MUNICIPIO</title>
 </head>
 <body>
-    
+
 
 <table width="1400" border="0" align="center">
   <tbody>
@@ -31,14 +54,7 @@ $idmunicipio = $_POST['idmunicipio'];
       <td height="164" colspan="3"><table width="1394" border="0">
         <tbody>
 
-        <?php
-        $sql =" SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio ='$idmunicipio'";
-        $result = mysqli_query($link,$sql);
-        if ($row = mysqli_fetch_array($result)){
-        mysqli_field_seek($result,0);
-        while ($field = mysqli_fetch_field($result)){
-        } do {
-        ?>
+        <?php if ($row_mun) { ?>
 
           <tr>
             <td>&nbsp;</td>
@@ -47,115 +63,25 @@ $idmunicipio = $_POST['idmunicipio'];
               <tbody>
                 <tr>
                   <td width="40" style="text-align: center">Nº</td>
-                  <td colspan="15" style="text-align: center; font-size: 20px;">ESTABLECIMIENTO DE SALUD - MUNICIPIO DE <?php echo mb_strtoupper($row[1]);?></td>
+                  <td colspan="15" style="text-align: center; font-size: 20px;">ESTABLECIMIENTO DE SALUD - MUNICIPIO DE <?php echo htmlspecialchars(mb_strtoupper($row_mun[1]));?></td>
                   </tr>
             <?php
-            $numero=1;
-            $sql_est =" SELECT carpeta_familiar.idestablecimiento_salud, establecimiento_salud.establecimiento_salud FROM establecimiento_salud, carpeta_familiar ";
-            $sql_est.=" WHERE carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$row[0]' GROUP BY carpeta_familiar.idestablecimiento_salud ORDER BY establecimiento_salud.establecimiento_salud ";
-            $result_est = mysqli_query($link,$sql_est);
-            if ($row_est = mysqli_fetch_array($result_est)){
-            mysqli_field_seek($result_est,0);
-            while ($field_est = mysqli_fetch_field($result_est)){
-            } do {
+            $numero = 1;
+            foreach ($establecimientos as $row_est) {
             ?>
                 <tr>
                   <td rowspan="4" width="40" style="text-align: center"><?php echo $numero;?></td>
-                  <td colspan="15" style="text-align: center; font-size: 14px;"><?php echo $row_est[1];?></td>
-                  </tr>
-                <tr>
-                  <td style="text-align: center">Género</td>
-            <?php
-            $sql_et =" SELECT idgrupo_etareo_pb, grupo_etareo_pb FROM grupo_etareo_pb ORDER BY idgrupo_etareo_pb ";
-            $result_et = mysqli_query($link,$sql_et);
-            if ($row_et = mysqli_fetch_array($result_et)){
-            mysqli_field_seek($result_et,0);
-            while ($field_et = mysqli_fetch_field($result_et)){
-            } do {
-            ?>
-                  <td width="40" style="text-align: center"><?php echo $row_et[1];?></td>
-            <?php
-            }
-            while ($row_et = mysqli_fetch_array($result_et));
-            } else {
-            }
-            ?>
-
-                </tr>
-                <tr>
-                  <td width="80" style="text-align: center">1.- Mujer </td>
-            <?php
-            $sql_etf =" SELECT idgrupo_etareo_pb, grupo_etareo_pb, valor_inf, valor_sup FROM grupo_etareo_pb ORDER BY idgrupo_etareo_pb ";
-            $result_etf = mysqli_query($link,$sql_etf);
-            if ($row_etf = mysqli_fetch_array($result_etf)){
-            mysqli_field_seek($result_etf,0);
-            while ($field_etf = mysqli_fetch_field($result_etf)){
-            } do {
-            ?>
-                  <td width="40" style="text-align: center">
-
-                    <?php 
-                    $sql_f =" SELECT integrante_cf.edad FROM integrante_cf, carpeta_familiar, nombre WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                    $sql_f.=" AND integrante_cf.idnombre=nombre.idnombre AND carpeta_familiar.estado='CONSOLIDADO' AND nombre.idgenero = '1' ";
-                    $sql_f.=" AND carpeta_familiar.idestablecimiento_salud='$row_est[0]' AND integrante_cf.edad BETWEEN '$row_etf[2]' AND '$row_etf[3]' ";
-                    $result_f = mysqli_query($link,$sql_f);
-                    $row_f = mysqli_num_rows($result_f);
-                    echo $row_f;
-                    ?>
-
-                  </td>
-            <?php
-            }
-            while ($row_etf = mysqli_fetch_array($result_etf));
-            } else {
-            }
-            ?>
-                </tr>
-                <tr>
-                  <td width="80" style="text-align: center">2.- Hombre</td>
-            <?php
-            $sql_etm =" SELECT idgrupo_etareo_pb, grupo_etareo_pb, valor_inf, valor_sup FROM grupo_etareo_pb ORDER BY idgrupo_etareo_pb ";
-            $result_etm = mysqli_query($link,$sql_etm);
-            if ($row_etm = mysqli_fetch_array($result_etm)){
-            mysqli_field_seek($result_etm,0);
-            while ($field_etm = mysqli_fetch_field($result_etm)){
-            } do {
-            ?>
-                  <td width="40" style="text-align: center">
-
-                    <?php 
-                    $sql_m =" SELECT integrante_cf.edad FROM integrante_cf, carpeta_familiar, nombre WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                    $sql_m.=" AND integrante_cf.idnombre=nombre.idnombre AND carpeta_familiar.estado='CONSOLIDADO' AND nombre.idgenero = '2' ";
-                    $sql_m.=" AND carpeta_familiar.idestablecimiento_salud='$row_est[0]' AND integrante_cf.edad BETWEEN '$row_etm[2]' AND '$row_etm[3]' ";
-                    $result_m = mysqli_query($link,$sql_m);
-                    $row_m = mysqli_num_rows($result_m);
-                    echo $row_m;
-                    ?>
-
-                  </td>
-            <?php
-            }
-            while ($row_etm = mysqli_fetch_array($result_etm));
-            } else {
-            }
-            ?>
+                  <td colspan="15" style="text-align: center; font-size: 14px;"><?php echo htmlspecialchars($row_est[1]);?></td>
                   </tr>
             <?php
-            $numero=$numero+1;  
-            }
-            while ($row_est = mysqli_fetch_array($result_est));
-            } else {
+                ep_filas_unidad($grupos, $conteo, (int)$row_est[0]);
+                $numero++;
             }
             ?>
               </tbody>
             </table></td>
             </tr>
-        <?php
-        }
-        while ($row = mysqli_fetch_array($result));
-        } else {
-        }
-        ?>
+        <?php } ?>
         </tbody>
       </table></td>
     </tr>
