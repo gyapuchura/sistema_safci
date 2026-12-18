@@ -10,6 +10,14 @@ $mes       = date("m");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
+
+// Imprime una serie del gráfico (columna $col de $dias); sin datos imprime "," como el original
+function serie_visitas($dias, $col) {
+    if (count($dias) == 0) { echo ","; return; }
+    $v = array();
+    foreach ($dias as $d) { $v[] = $d[$col]; }
+    echo implode(",", $v);
+}
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -19,8 +27,64 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
 		<script type="text/javascript" src="../sala_situacional/jquery.min.js"></script>
 		<style type="text/css">
-
+    #pantalla-carga {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background-color: rgba(255, 255, 255, 0.95);
+        z-index: 9999999;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        transition: opacity 0.5s ease;
+        font-family: Arial, sans-serif;
+    }
+    .spinner-loader {
+        width: 60px;
+        height: 60px;
+        border: 6px solid #f3f3f3;
+        border-top: 6px solid #2D55C7;
+        border-radius: 50%;
+        animation: girar 1s linear infinite;
+        margin-bottom: 20px;
+    }
+    .texto-loader {
+        color: #2D55C7;
+        font-size: 18px;
+        font-weight: bold;
+        letter-spacing: 1px;
+    }
+    @keyframes girar {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+    body.bloqueado { overflow: hidden; }
 		</style>
+	</head>
+	<body class="bloqueado">
+<div id="pantalla-carga">
+    <div class="spinner-loader"></div>
+    <div class="texto-loader">Procesando VISITAS FAMILIARES, por favor espere...</div>
+</div>
+<?php
+    // Se envía la pantalla de carga al navegador ANTES de ejecutar las consultas
+    if (ob_get_level() == 0) ob_start();
+    echo str_pad('', 4096); // relleno de 4KB para forzar el envío en servidores con GZIP
+    ob_flush();
+    flush();
+
+// Visitas por fecha y estado en UNA sola consulta (antes: lista de fechas 4 veces + 3 consultas por fecha)
+$dias = array(); // cada elemento: array(fecha, planificadas(1), no_realizadas(2), realizadas(3))
+$sql = " SELECT visita_cf.fecha_visita, COALESCE(SUM(visita_cf.idestado_visita_cf='1'),0), COALESCE(SUM(visita_cf.idestado_visita_cf='2'),0), COALESCE(SUM(visita_cf.idestado_visita_cf='3'),0) ";
+$sql.= " FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
+$sql.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita < '$fecha' ";
+$sql.= " GROUP BY visita_cf.fecha_visita ORDER BY visita_cf.fecha_visita ";
+$result = mysqli_query($link,$sql);
+while ($row = mysqli_fetch_array($result)) { $dias[] = $row; }
+?>
 		<script type="text/javascript">
 $(function () {
     $('#container').highcharts({
@@ -43,50 +107,15 @@ $(function () {
         xAxis: {
             categories: [
  <?php
-$numero = 0;
-$sql = " SELECT visita_cf.fecha_visita FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
-$sql.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita < '$fecha' ";
-$sql.= " GROUP BY visita_cf.fecha_visita ORDER BY visita_cf.fecha_visita ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-
-    $fecha_s = explode('-',$row[0]);
-    $fecha_log = $fecha_s[2].'/'.$fecha_s[1].'/'.$fecha_s[0];
-    ?>
-
-             '<?php echo $fecha_log;?>'
-
-                           <?php
-
-$numero++;
-
-if ($numero == $total) {
-
-echo "";
-
-
-}
-else {
-
-
-
-echo ",";
-
-}
-
-
-} while ($row = mysqli_fetch_array($result));
-
-
+if (count($dias) == 0) {
+    echo ",";
 } else {
-
-
-echo ",";
-
+    $cats = array();
+    foreach ($dias as $d) {
+        $fecha_s = explode('-',$d[0]);
+        $cats[] = "'".$fecha_s[2].'/'.$fecha_s[1].'/'.$fecha_s[0]."'";
+    }
+    echo implode(",", $cats);
 }
 ?>
             ],
@@ -118,54 +147,7 @@ echo ",";
             name: ' VISITAS PLANIFICADAS',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT visita_cf.fecha_visita FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
-$sql.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita < '$fecha' ";
-$sql.= " GROUP BY visita_cf.fecha_visita ORDER BY visita_cf.fecha_visita ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT visita_cf.idvisita_cf, visita_cf.fecha_visita FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
-$sql7.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita='$row[0]' ";
-$sql7.= " AND visita_cf.idestado_visita_cf='1' ";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_num_rows($result7);
-
-$cifra_diaria = $row7;
-?>
-             <?php echo $cifra_diaria; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php serie_visitas($dias, 1); ?>
             ]
         },
  
@@ -174,110 +156,14 @@ Si no se encontraron resultados
             name: ' VISITAS NO REALIZADAS ',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT visita_cf.fecha_visita FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
-$sql.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita < '$fecha' ";
-$sql.= " GROUP BY visita_cf.fecha_visita ORDER BY visita_cf.fecha_visita ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT visita_cf.idvisita_cf, visita_cf.fecha_visita FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
-$sql7.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita='$row[0]' ";
-$sql7.= " AND visita_cf.idestado_visita_cf='2' ";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_num_rows($result7);
-
-$cifra_diaria2 = $row7;
-?>
-             <?php echo $cifra_diaria2; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php serie_visitas($dias, 2); ?>
             ]
         },
          {
             name: ' VISITAS REALIZADAS',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT visita_cf.fecha_visita FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
-$sql.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita < '$fecha' ";
-$sql.= " GROUP BY visita_cf.fecha_visita ORDER BY visita_cf.fecha_visita ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT visita_cf.idvisita_cf, visita_cf.fecha_visita FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf ";
-$sql7.= " AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.fecha_visita='$row[0]' ";
-$sql7.= " AND visita_cf.idestado_visita_cf='3' ";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_num_rows($result7);
-
-$cifra_diaria3 = $row7;
-?>
-             <?php echo $cifra_diaria3; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php serie_visitas($dias, 3); ?>
             ]
         },
 
@@ -287,8 +173,6 @@ Si no se encontraron resultados
     });
 });
 		</script>
-	</head>
-	<body>
 <script src="../js/highcharts.js"></script>
 <script src="../js/modules/exporting.js"></script>
 <div id="container" style="min-width: 300px; height: 350px; margin: 0 auto"></div>
@@ -300,9 +184,8 @@ Si no se encontraron resultados
     <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE FAMILIAS CARPETIZADAS =
   <?php
-    $sql_cf =" SELECT idcarpeta_familiar FROM carpeta_familiar WHERE estado='CONSOLIDADO' ";
-    $result_cf = mysqli_query($link,$sql_cf);
-    $carpetizacion = mysqli_num_rows($result_cf);  
+    $row_cf0 = mysqli_fetch_array(mysqli_query($link," SELECT COUNT(*) FROM carpeta_familiar WHERE estado='CONSOLIDADO' "));
+    $carpetizacion = $row_cf0[0];
     $carpetizacion_nal  = number_format($carpetizacion, 0, '', '.');
     echo $carpetizacion_nal;
   ?>
@@ -315,10 +198,10 @@ Si no se encontraron resultados
         <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE INTEGRANTES CARPETIZADOS =
     <?php
-      $sql_int =" SELECT integrante_cf.idintegrante_cf FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
+      $sql_int =" SELECT COUNT(*) FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
       $sql_int.=" AND carpeta_familiar.estado='CONSOLIDADO'  ";
-      $result_int = mysqli_query($link,$sql_int);
-      $integrantes = mysqli_num_rows($result_int);  
+      $row_int0 = mysqli_fetch_array(mysqli_query($link,$sql_int));
+      $integrantes = $row_int0[0];
       $integrantes_cf  = number_format($integrantes, 0, '.', '.');
       echo $integrantes_cf;
     ?>
@@ -330,11 +213,12 @@ Si no se encontraron resultados
 
     <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE FAMILIAS CON PLANIFICACIÓN DE VISITAS =
-    <?php 
-    $sql_cf =" SELECT seguimiento_cf.idcarpeta_familiar FROM seguimiento_cf, carpeta_familiar WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-    $sql_cf.=" AND carpeta_familiar.estado='CONSOLIDADO' GROUP BY seguimiento_cf.idcarpeta_familiar ";
-    $result_cf = mysqli_query($link,$sql_cf);
-    $row_cf = mysqli_num_rows($result_cf);
+    <?php
+    // Familias con planificación e integrantes con seguimiento en una sola consulta
+    $sql_cf =" SELECT COUNT(DISTINCT seguimiento_cf.idcarpeta_familiar), count(seguimiento_cf.idseguimiento_cf) FROM seguimiento_cf, carpeta_familiar WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
+    $sql_cf.=" AND carpeta_familiar.estado='CONSOLIDADO' ";
+    $row_seg = mysqli_fetch_array(mysqli_query($link,$sql_cf));
+    $row_cf = $row_seg[0];
     $seguimientos_cf  = number_format($row_cf, 0, '.', '.');
     echo $seguimientos_cf;?>
       </span></td>
@@ -344,12 +228,8 @@ Si no se encontraron resultados
     </tr>
     <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE INTEGRANTES CON SEGUIMIENTOS PLANIFICADOS =
-          <?php 
-    $sql_seg =" SELECT count(seguimiento_cf.idseguimiento_cf) FROM seguimiento_cf, carpeta_familiar WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-    $sql_seg.=" AND carpeta_familiar.estado='CONSOLIDADO' ";
-    $result_seg = mysqli_query($link,$sql_seg);
-    $row_seg = mysqli_fetch_array($result_seg);
-    $seguimientos_int  = number_format($row_seg[0], 0, '.', '.');
+          <?php
+    $seguimientos_int  = number_format($row_seg[1], 0, '.', '.');
     echo $seguimientos_int;?>
       </span></td>
       <td width="400">
@@ -358,11 +238,13 @@ Si no se encontraron resultados
     </tr>
     <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° TOTAL DE VISITAS PLANIFICADAS =
-          <?php 
-    $sql_pr =" SELECT count(visita_cf.idvisita_cf) FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf  ";
+          <?php
+    // Planificadas y realizadas en una sola consulta
+    $sql_pr =" SELECT count(visita_cf.idvisita_cf), COALESCE(SUM(visita_cf.idestado_visita_cf='3'),0) FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf  ";
     $sql_pr.=" AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-    $result_pr = mysqli_query($link,$sql_pr);
-    $row_pr = mysqli_fetch_array($result_pr);
+    $row_prre = mysqli_fetch_array(mysqli_query($link,$sql_pr));
+    $row_pr = array($row_prre[0]);
+    $row_re = array($row_prre[1]);
     $planificadas  = number_format($row_pr[0], 0, '.', '.');
     echo $planificadas?>
       </span></td>
@@ -371,11 +253,7 @@ Si no se encontraron resultados
     </tr>
     <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° TOTAL DE VISITAS REALIZADAS =
-          <?php 
-    $sql_re =" SELECT count(visita_cf.idvisita_cf) FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf  ";
-    $sql_re.=" AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.idestado_visita_cf='3'  ";
-    $result_re = mysqli_query($link,$sql_re);
-    $row_re = mysqli_fetch_array($result_re);
+          <?php
     $realizadas  = number_format($row_re[0], 0, '.', '.');
     echo $realizadas;?>
       </span></td>
@@ -404,26 +282,22 @@ Si no se encontraron resultados
         <td width="101" style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;">VISITAS POR DEPARTAMENTO</td>
     </tr>
     <?php
-    $numero=1; 
+    // Familias e integrantes con seguimiento por departamento en UNA consulta (antes: 2 por departamento).
+    // Integrantes: igual que el GROUP BY + num_rows original (un idintegrante_cf NULL cuenta como un grupo).
+    $por_dep = array();
+    $sql_dep = " SELECT carpeta_familiar.iddepartamento, COUNT(DISTINCT seguimiento_cf.idcarpeta_familiar), ";
+    $sql_dep.= " COUNT(DISTINCT seguimiento_cf.idintegrante_cf) + COALESCE(MAX(seguimiento_cf.idintegrante_cf IS NULL),0) ";
+    $sql_dep.= " FROM seguimiento_cf, carpeta_familiar WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
+    $sql_dep.= " GROUP BY carpeta_familiar.iddepartamento ";
+    $result_dep = mysqli_query($link,$sql_dep);
+    while ($row_dep = mysqli_fetch_array($result_dep)) { $por_dep[$row_dep[0]] = array($row_dep[1], $row_dep[2]); }
+
+    $numero=1;
     $sql =" SELECT iddepartamento, departamento FROM departamento WHERE iddepartamento != '10' ORDER BY iddepartamento ";
     $result = mysqli_query($link,$sql);
-    if ($row = mysqli_fetch_array($result)){
-    mysqli_field_seek($result,0);           
-    while ($field = mysqli_fetch_field($result)){
-    } do {
-
-        $sql_mun =" SELECT seguimiento_cf.idcarpeta_familiar FROM seguimiento_cf, carpeta_familiar  ";
-        $sql_mun.=" WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-        $sql_mun.=" AND carpeta_familiar.iddepartamento='$row[0]' GROUP BY seguimiento_cf.idcarpeta_familiar ";
-        $result_mun = mysqli_query($link,$sql_mun);
-        $familias_mun = mysqli_num_rows($result_mun);
-
-        $sql_int =" SELECT seguimiento_cf.idintegrante_cf FROM seguimiento_cf, carpeta_familiar ";
-        $sql_int.=" WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-        $sql_int.=" AND carpeta_familiar.iddepartamento='$row[0]' GROUP BY seguimiento_cf.idintegrante_cf ";
-        $result_int = mysqli_query($link,$sql_int);
-        $integrantes = mysqli_num_rows($result_int);
-
+    while ($row = mysqli_fetch_array($result)) {
+        $familias_mun = isset($por_dep[$row[0]]) ? $por_dep[$row[0]][0] : 0;
+        $integrantes  = isset($por_dep[$row[0]]) ? $por_dep[$row[0]][1] : 0;
     ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero;?></td>
@@ -438,12 +312,22 @@ Si no se encontraron resultados
             <?php
         $numero=$numero+1;
         }
-        while ($row = mysqli_fetch_array($result));
-        } else {
-        }
         ?>
 	      </tbody>
     </table>
 
+<script>
+    // Se oculta la pantalla de carga cuando TODO ha cargado
+    window.addEventListener('load', function() {
+        const loader = document.getElementById('pantalla-carga');
+        if(loader) {
+            loader.style.opacity = '0';
+            setTimeout(function() {
+                loader.style.display = 'none';
+                document.body.classList.remove('bloqueado');
+            }, 500);
+        }
+    });
+</script>
 </body>
 </html>

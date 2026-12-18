@@ -57,53 +57,35 @@ $(function () {
             name: '% DE INTEGRANTES',
             data: [
                 <?php
-                    $sql0 = " SELECT count(integrante_cf.idintegrante_cf) FROM integrante_cf, carpeta_familiar  ";
-                    $sql0.= " WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql0.= " AND integrante_cf.estado='CONSOLIDADO' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT integrante_cf.idnacion, nacion.nacion FROM integrante_cf, nacion, carpeta_familiar ";
-                    $sql.= " WHERE integrante_cf.idnacion=nacion.idnacion AND integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql.= " GROUP BY integrante_cf.idnacion ";
+                    // UNA sola pasada sobre integrante_cf (antes: un COUNT por nación, repetido para gráfico y tabla).
+                    //  - conteo por nación: carpeta CONSOLIDADA (sin filtrar el estado del integrante), como el original
+                    //  - $total: carpeta CONSOLIDADA e integrante CONSOLIDADO (suma de todos los grupos, incluido idnacion NULL)
+                    $total = 0;
+                    $conteos = array();
+                    $sql = " SELECT integrante_cf.idnacion, count(integrante_cf.idintegrante_cf), COALESCE(SUM(integrante_cf.estado='CONSOLIDADO'),0) ";
+                    $sql.= " FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
+                    $sql.= " AND carpeta_familiar.estado='CONSOLIDADO' GROUP BY integrante_cf.idnacion ";
                     $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_c = " SELECT count(integrante_cf.idintegrante_cf) FROM integrante_cf, carpeta_familiar ";
-                    $sql_c.= " WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql_c.= " AND integrante_cf.idnacion='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
+                    while ($row = mysqli_fetch_array($result)) {
+                        $total += $row[2];
+                        if ($row[0] !== null) { $conteos[$row[0]] = $row[1]; }
                     }
+
+                    // Naciones con integrantes (solo las que existen en la tabla nacion), ordenadas por idnacion
+                    $naciones = array();
+                    if (count($conteos) > 0) {
+                        $ids = implode(",", array_map('intval', array_keys($conteos)));
+                        $result = mysqli_query($link," SELECT idnacion, nacion FROM nacion WHERE idnacion IN ($ids) ORDER BY idnacion ");
+                        while ($row = mysqli_fetch_array($result)) {
+                            $conteo = $conteos[$row[0]];
+                            $p_conteo   = ($conteo*100)/$total;
+                            $naciones[] = array('nacion' => $row[1], 'conteo' => $conteo, 'porcentaje' => number_format($p_conteo, 2, '.', ''));
+                        }
+                    }
+
+                    $puntos = array();
+                    foreach ($naciones as $na) { $puntos[] = "['".$na['nacion']."', ".$na['porcentaje']."]"; }
+                    echo implode(",", $puntos);
                     ?>
             ]
         }]
@@ -132,40 +114,16 @@ $(function () {
 
 <?php
 $numeroa = 1;
-$sqla = " SELECT integrante_cf.idnacion, nacion.nacion FROM integrante_cf, nacion, carpeta_familiar ";
-$sqla.= " WHERE integrante_cf.idnacion=nacion.idnacion AND integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-$sqla.= " GROUP BY integrante_cf.idnacion ";
-$resulta = mysqli_query($link,$sqla);
-$conteo_tipo = mysqli_num_rows($resulta);
-$resulta = mysqli_query($link,$sqla);
- if ($rowa = mysqli_fetch_array($resulta)){
-mysqli_field_seek($resulta,0);
-while ($fielda = mysqli_fetch_field($resulta)){
-} do {
-
-    $sql_c = " SELECT count(integrante_cf.idintegrante_cf) FROM integrante_cf, carpeta_familiar ";
-    $sql_c.= " WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-    $sql_c.= " AND integrante_cf.idnacion='$rowa[0]' ";
-    $result_c = mysqli_query($link,$sql_c);
-    $row_c = mysqli_fetch_array($result_c);
-    $conteoa = $row_c[0];
-
-    $p_conteoa   = ($conteoa*100)/$total;
-    $porcentajea    = number_format($p_conteoa, 2, '.', '');
+foreach ($naciones as $na) {
 ?>
         <tr>
           <td width="21" bgcolor="#FFFFFF"><span class="Estilo8 Estilo1 Estilo2"> <?php echo $numeroa;?> </span></td>
-          <td width="315" bgcolor="#FFFFFF"><span class="Estilo8 Estilo1 Estilo2"> <?php echo $rowa[1];?> </span></td>
-          <td bgcolor="#FFFFFF" align="center"><span class="Estilo7"> <?php echo $porcentajea;?> </span></td>
-          <td bgcolor="#FFFFFF" align="center"><span class="Estilo7"> <?php echo $conteoa;?> </span></td>
-        </tr>   
+          <td width="315" bgcolor="#FFFFFF"><span class="Estilo8 Estilo1 Estilo2"> <?php echo $na['nacion'];?> </span></td>
+          <td bgcolor="#FFFFFF" align="center"><span class="Estilo7"> <?php echo $na['porcentaje'];?> </span></td>
+          <td bgcolor="#FFFFFF" align="center"><span class="Estilo7"> <?php echo $na['conteo'];?> </span></td>
+        </tr>
         <?php
         $numeroa=$numeroa+1;
-} while ($rowa = mysqli_fetch_array($resulta));
-} else {
-/*
-Si no se encontraron resultados
-*/
 }
 ?>
     </table>
