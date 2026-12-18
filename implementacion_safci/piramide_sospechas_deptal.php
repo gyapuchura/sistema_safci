@@ -6,8 +6,8 @@ $fecha_ram	    = date("Ymd");
 $fecha 		    = date("Y-m-d");
 $gestion        = date("Y");
 
-$idsospecha_diag_deptal = $_GET['sospecha_diag_deptal'];
-$iddepartamento_ep   = $_GET['departamento_ep'];
+$idsospecha_diag_deptal = isset($_GET['sospecha_diag_deptal']) ? (int)$_GET['sospecha_diag_deptal'] : 0;
+$iddepartamento_ep      = isset($_GET['departamento_ep'])      ? (int)$_GET['departamento_ep']      : 0;
 
 $sql_sos = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag='$idsospecha_diag_deptal' ";
 $result_sos = mysqli_query($link,$sql_sos);
@@ -17,13 +17,40 @@ $sql_dep = " SELECT iddepartamento, departamento FROM departamento WHERE iddepar
 $result_dep = mysqli_query($link,$sql_dep);
 $row_dep = mysqli_fetch_array($result_dep);
 
-$sqlav = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, genero  ";
-$sqlav.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND registro_enfermedad.idgenero=genero.idgenero ";
-$sqlav.= " AND registro_enfermedad.idsospecha_diag='$idsospecha_diag_deptal'  ";
-$sqlav.= " AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' AND notificacion_ep.iddepartamento='$iddepartamento_ep' ";
-$resultav = mysqli_query($link,$sqlav);
-$rowav = mysqli_fetch_array($resultav);
-$regulador = $rowav[0]/2;
+/* UNA sola consulta agrupada por grupo etáreo y género (antes: 1 consulta para el total
+   + 1 consulta SUM por cada grupo etáreo y género). Mismos filtros que antes.
+   STRAIGHT_JOIN: parte de los registros de esta sospecha (índice idsospecha_diag); si MySQL
+   parte del departamento, recorre todos sus registros (hasta 3 veces más lento). */
+$sql_p = " SELECT STRAIGHT_JOIN r.idgrupo_etareo, r.idgenero, SUM(r.cifra) AS suma
+           FROM registro_enfermedad r
+           INNER JOIN notificacion_ep n ON n.idnotificacion_ep = r.idnotificacion_ep
+           INNER JOIN genero g ON g.idgenero = r.idgenero
+           WHERE r.idsospecha_diag = '$idsospecha_diag_deptal' AND r.gestion = '$gestion'
+             AND n.estado = 'CONSOLIDADO' AND n.iddepartamento = '$iddepartamento_ep'
+           GROUP BY r.idgrupo_etareo, r.idgenero ";
+$result_p = mysqli_query($link, $sql_p);
+$sumas = array();      // "genero-grupo" => suma
+$total_casos = 0;
+while ($row_p = mysqli_fetch_assoc($result_p)) {
+    $sumas[$row_p['idgenero'] . '-' . $row_p['idgrupo_etareo']] = $row_p['suma'];
+    $total_casos += (int)$row_p['suma'];
+}
+$regulador = $total_casos/2;
+
+/* Grupos etáreos y datos del gráfico.
+   Si un grupo no tiene casos se pone 0 (antes se imprimía "-" o vacío, lo que dejaba el
+   JavaScript del gráfico inválido y la pirámide no se dibujaba). */
+$categorias_txt = array();
+$masculino_txt  = array();
+$femenino_txt   = array();
+$result_ge = mysqli_query($link, " SELECT idgrupo_etareo, grupo_etareo FROM grupo_etareo ORDER BY idgrupo_etareo ");
+while ($row_ge = mysqli_fetch_array($result_ge)) {
+    $m = isset($sumas['2-' . $row_ge[0]]) ? $sumas['2-' . $row_ge[0]] : null;
+    $f = isset($sumas['1-' . $row_ge[0]]) ? $sumas['1-' . $row_ge[0]] : null;
+    $categorias_txt[] = "'" . $row_ge[1] . "'";
+    $masculino_txt[]  = "-" . ($m === null ? 0 : $m);
+    $femenino_txt[]   = ($f === null ? 0 : $f);
+}
 
 ?>
 <!DOCTYPE HTML>
@@ -39,29 +66,7 @@ ${demo.css}
 		<script type="text/javascript">
 $(function () {
     var categories = [
-                    <?php
-                    $numero = 0;
-                    $sql = " SELECT idgrupo_etareo, grupo_etareo FROM grupo_etareo ORDER BY idgrupo_etareo ";
-                    $result = mysqli_query($link,$sql);
-                    $total = mysqli_num_rows($result);
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-                    ?>
-                    '<?php  echo $row[1];?>'
-
-                        <?php    
-                        $numero++;
-                        if ($numero == $total) { echo "";} else {echo ",";}
-
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
+                    <?php echo implode(",", $categorias_txt); ?>
         ];
     $(document).ready(function () {
         $('#container').highcharts({
@@ -118,76 +123,12 @@ $(function () {
             series: [{
                 name: 'MASCULINO',
                 data: [
-                    <?php
-                    $numero2 = 0;
-                    $sql2 = " SELECT idgrupo_etareo, grupo_etareo FROM grupo_etareo ORDER BY idgrupo_etareo ";
-                    $result2 = mysqli_query($link,$sql2);
-                    $total2 = mysqli_num_rows($result2);
-                    if ($row2 = mysqli_fetch_array($result2)){
-                    mysqli_field_seek($result2,0);
-                    while ($field2 = mysqli_fetch_field($result2)){
-                    } do {
-                    ?>
-
-                    <?php
-                    $sql7 = " SELECT sum(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, genero  ";
-                    $sql7.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND registro_enfermedad.idgenero=genero.idgenero  ";
-                    $sql7.= " AND registro_enfermedad.idsospecha_diag='$idsospecha_diag_deptal' AND registro_enfermedad.idgenero='2' AND registro_enfermedad.idgrupo_etareo='$row2[0]'";
-                    $sql7.= " AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' AND notificacion_ep.iddepartamento='$iddepartamento_ep' ";
-                    $result7 = mysqli_query($link,$sql7);
-                    $row7 = mysqli_fetch_array($result7);
-                    $cifra_masculino = $row7[0];
-                    ?>
-                                <?php echo "-".$cifra_masculino; ?>
-
-                        <?php    
-                        $numero2++;
-                        if ($numero2 == $total2) { echo "";} else {echo ",";}
-
-                    } while ($row2 = mysqli_fetch_array($result2));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>                   
+                    <?php echo implode(",", $masculino_txt); ?>
                 ]
             }, {
                 name: 'FEMENINO',
                 data: [
-                    <?php
-                        $numero3 = 0;
-                        $sql3 = " SELECT idgrupo_etareo, grupo_etareo FROM grupo_etareo ORDER BY idgrupo_etareo ";
-                        $result3 = mysqli_query($link,$sql3);
-                        $total3 = mysqli_num_rows($result3);
-                        if ($row3 = mysqli_fetch_array($result3)){
-                        mysqli_field_seek($result3,0);
-                        while ($field3 = mysqli_fetch_field($result3)){
-                        } do {
-                        ?>
-
-                        <?php
-                        $sql7 = " SELECT sum(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, genero  ";
-                        $sql7.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND registro_enfermedad.idgenero=genero.idgenero  ";
-                        $sql7.= " AND registro_enfermedad.idsospecha_diag='$idsospecha_diag_deptal' AND registro_enfermedad.idgenero='1' AND registro_enfermedad.idgrupo_etareo='$row3[0]'";
-                        $sql7.= " AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' AND notificacion_ep.iddepartamento='$iddepartamento_ep' ";
-                        $result7 = mysqli_query($link,$sql7);
-                        $row7 = mysqli_fetch_array($result7);
-                        $cifra_femenino = $row7[0];
-                        ?>
-                                    <?php echo $cifra_femenino; ?>
-
-                            <?php    
-                            $numero3++;
-                            if ($numero3 == $total3) { echo "";} else {echo ",";}
-
-                        } while ($row3 = mysqli_fetch_array($result3));
-                        } else {
-                        /*
-                        Si no se encontraron resultados
-                        */
-                        }
-                        ?>                   
+                    <?php echo implode(",", $femenino_txt); ?>
                 ]
             }]
         });

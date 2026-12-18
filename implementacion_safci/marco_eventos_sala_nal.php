@@ -6,11 +6,56 @@ $fecha_ram	= date("Ymd");
 $fecha 		= date("Y-m-d");
 $gestion    = date("Y");
 
-$idevento_notificacion   = $_GET['idevento_notificacion'];
+$idevento_notificacion   = isset($_GET['idevento_notificacion']) ? (int)$_GET['idevento_notificacion'] : 0;
 
 $sql_ev = " SELECT idevento_notificacion, evento_notificacion FROM evento_notificacion WHERE idevento_notificacion='$idevento_notificacion' ";
 $result_ev = mysqli_query($link,$sql_ev);
 $row_ev = mysqli_fetch_array($result_ev);
+
+/* ---------------------------------------------------------------------------
+   Antes: la lista de semanas se consultaba 4 veces y se hacía 1 consulta SUM por
+   semana para cada serie (atendidas, afectadas, fallecidas). Ahora: 2 consultas,
+   con los MISMOS filtros que la versión anterior.
+   --------------------------------------------------------------------------- */
+
+/* Semanas con notificaciones consolidadas de la gestión (eje X) */
+$sql = " SELECT semana_ep FROM notificacion_ep WHERE gestion ='$gestion' AND estado='CONSOLIDADO' GROUP BY semana_ep ORDER BY semana_ep";
+$result = mysqli_query($link,$sql);
+$semanas = array();
+while ($row = mysqli_fetch_row($result)) {
+    $semanas[] = $row[0];
+}
+
+/* Personas atendidas, afectadas y fallecidas por semana (una sola consulta) */
+$sql7 = " SELECT notificacion_ep.semana_ep, SUM(registro_evento_notificacion.personas_atendidas), ";
+$sql7.= " SUM(registro_evento_notificacion.personas_afectadas), SUM(registro_evento_notificacion.personas_fallecidas) ";
+$sql7.= " FROM notificacion_ep, registro_evento_notificacion  ";
+$sql7.= " WHERE registro_evento_notificacion.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
+$sql7.= " AND notificacion_ep.estado='CONSOLIDADO' AND registro_evento_notificacion.idevento_notificacion='$idevento_notificacion' ";
+$sql7.= " AND notificacion_ep.gestion='$gestion' GROUP BY notificacion_ep.semana_ep ";
+$result7 = mysqli_query($link,$sql7);
+$por_semana = array();
+while ($row7 = mysqli_fetch_row($result7)) {
+    $por_semana[$row7[0]] = $row7;
+}
+
+/* Textos para el gráfico (mismo formato que antes: una semana sin registros queda vacía,
+   y si no hay semanas se imprime "," como antes) */
+$js_categorias = array();
+$js_atendidas  = array();
+$js_afectadas  = array();
+$js_fallecidas = array();
+foreach ($semanas as $s) {
+    $js_categorias[] = "'SEMANA " . $s . "'";
+    $js_atendidas[]  = isset($por_semana[$s]) ? $por_semana[$s][1] : '';
+    $js_afectadas[]  = isset($por_semana[$s]) ? $por_semana[$s][2] : '';
+    $js_fallecidas[] = isset($por_semana[$s]) ? $por_semana[$s][3] : '';
+}
+$hay_semanas = count($semanas) > 0;
+$txt_categorias = $hay_semanas ? implode(',', $js_categorias) : ',';
+$txt_atendidas  = $hay_semanas ? implode(',', $js_atendidas)  : ',';
+$txt_afectadas  = $hay_semanas ? implode(',', $js_afectadas)  : ',';
+$txt_fallecidas = $hay_semanas ? implode(',', $js_fallecidas) : ',';
 
 ?>
 <!DOCTYPE HTML>
@@ -44,47 +89,7 @@ $(function () {
         },
         xAxis: {
             categories: [
- <?php
-$numero = 0;
-$sql = " SELECT semana_ep FROM notificacion_ep WHERE gestion ='$gestion' AND estado='CONSOLIDADO' GROUP BY semana_ep ORDER BY semana_ep";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-             'SEMANA <?php echo $row[0];?>'
-
-                           <?php
-
-$numero++;
-
-if ($numero == $total) {
-
-echo "";
-
-
-}
-else {
-
-
-
-echo ",";
-
-}
-
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-
-}
-?>
+             <?php echo $txt_categorias; ?>
             ],
             plotBands: [{ // visualize the weekend
                 from: 4.5,
@@ -115,159 +120,21 @@ echo ",";
             name: 'PERSONAS ATENDIDAS',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT semana_ep FROM notificacion_ep WHERE gestion ='$gestion' AND estado='CONSOLIDADO' GROUP BY semana_ep ORDER BY semana_ep ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT SUM(registro_evento_notificacion.personas_atendidas) FROM notificacion_ep, registro_evento_notificacion  ";
-$sql7.= " WHERE registro_evento_notificacion.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-$sql7.= " AND notificacion_ep.estado='CONSOLIDADO' AND registro_evento_notificacion.idevento_notificacion='$idevento_notificacion' ";
-$sql7.= " AND notificacion_ep.gestion='$gestion' AND notificacion_ep.semana_ep='$row[0]' ";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_fetch_array($result7);
-$atencion_semanal = $row7[0];
-?>
-             <?php echo $atencion_semanal; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php echo $txt_atendidas; ?>
 ]
         },
         {
             name: 'PERSONAS AFECTADAS',
             data: [
 
-             <?php
-
-$numeroa = 0;
-$sqla = " SELECT semana_ep FROM notificacion_ep WHERE gestion ='$gestion' AND estado='CONSOLIDADO' GROUP BY semana_ep ORDER BY semana_ep ";
-$resulta = mysqli_query($link,$sqla);
-
-$totala = mysqli_num_rows($resulta);
-
- if ($rowa = mysqli_fetch_array($resulta)){
-
-mysqli_field_seek($resulta,0);
-while ($fielda = mysqli_fetch_field($resulta)){
-} do {
-	?>
-
-<?php
-$sqlca = " SELECT SUM(registro_evento_notificacion.personas_afectadas) FROM notificacion_ep, registro_evento_notificacion  ";
-$sqlca.= " WHERE registro_evento_notificacion.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-$sqlca.= " AND notificacion_ep.estado='CONSOLIDADO' AND registro_evento_notificacion.idevento_notificacion='$idevento_notificacion' ";
-$sqlca.= " AND notificacion_ep.gestion='$gestion' AND notificacion_ep.semana_ep='$rowa[0]' ";
-$resultca = mysqli_query($link,$sqlca);
-$rowca = mysqli_fetch_array($resultca);
-$atencion_semanal_ca = $rowca[0];
-?>
-             <?php echo $atencion_semanal_ca; ?>
-
-<?php
-$numeroa++;
-if ($numeroa == $totala) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($rowa = mysqli_fetch_array($resulta));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php echo $txt_afectadas; ?>
 ]
         },
         {
             name: 'PERSONAS FALLECIDAS',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT semana_ep FROM notificacion_ep WHERE gestion ='$gestion' AND estado='CONSOLIDADO'GROUP BY semana_ep ORDER BY semana_ep ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT SUM(registro_evento_notificacion.personas_fallecidas) FROM notificacion_ep, registro_evento_notificacion  ";
-$sql7.= " WHERE registro_evento_notificacion.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-$sql7.= " AND notificacion_ep.estado='CONSOLIDADO' AND registro_evento_notificacion.idevento_notificacion='$idevento_notificacion' ";
-$sql7.= " AND notificacion_ep.gestion='$gestion' AND notificacion_ep.semana_ep='$row[0]' ";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_fetch_array($result7);
-$atencion_semanal = $row7[0];
-?>
-             <?php echo $atencion_semanal; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php echo $txt_fallecidas; ?>
 ]
         }
         
