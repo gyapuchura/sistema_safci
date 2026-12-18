@@ -115,14 +115,37 @@ if ($semana == '01') {
 
                     <?php
                     $numero=1;
-                    $sql =" SELECT registro_enfermedad.idsospecha_diag, sospecha_diag.sospecha_diag FROM notificacion_ep, registro_enfermedad, sospecha_diag WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-                    $sql.=" AND registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND notificacion_ep.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' AND notificacion_ep.semana_ep='$semana_ep' ";
-                    $sql.=" AND registro_enfermedad.cifra !='0' GROUP BY sospecha_diag.sospecha_diag ORDER BY registro_enfermedad.idsospecha_diag ";
+
+                    /* Nombres de las sospechas diagnósticas (tabla pequeña) */
+                    $nombres = array();
+                    $result_s = mysqli_query($link, " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag ");
+                    while ($row_s = mysqli_fetch_row($result_s)) {
+                        $nombres[$row_s[0]] = $row_s[1];
+                    }
+
+                    /* UNA sola consulta en lugar de 1 + una consulta SUM por cada diagnóstico.
+                       - en_lista: el diagnóstico aparece si tiene alguna cifra distinta de 0 en
+                         notificaciones de la gestión y semana (notificacion_ep.gestion), igual que antes.
+                       - casos: suma de cifras de la semana según registro_enfermedad.gestion, igual que antes. */
+                    $sql = " SELECT r.idsospecha_diag,
+                                    MAX(n.gestion = '$gestion' AND r.cifra != 0) AS en_lista,
+                                    SUM(CASE WHEN r.gestion = '$gestion' THEN r.cifra END) AS casos
+                             FROM notificacion_ep n
+                             INNER JOIN registro_enfermedad r ON r.idnotificacion_ep = n.idnotificacion_ep
+                             WHERE n.estado = 'CONSOLIDADO' AND n.semana_ep = '$semana_ep'
+                               AND (n.gestion = '$gestion' OR r.gestion = '$gestion')
+                             GROUP BY r.idsospecha_diag
+                             HAVING en_lista = 1
+                             ORDER BY r.idsospecha_diag ";
                     $result = mysqli_query($link,$sql);
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
+                    $diagnosticos = array();
+                    while ($row_d = mysqli_fetch_assoc($result)) {
+                        if (isset($nombres[$row_d['idsospecha_diag']])) {
+                            $diagnosticos[] = array($row_d['idsospecha_diag'], $nombres[$row_d['idsospecha_diag']], $row_d['casos']);
+                        }
+                    }
+
+                    foreach ($diagnosticos as $row) {
                     ?>
 
                     <div class="row">
@@ -141,11 +164,7 @@ if ($semana == '01') {
                                                                                     
                                           <div class="h5 mb-0 font-weight-bold text-gray-800">
                                           <?php 
-                                            $sql_c =" SELECT sum(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-                                            $sql_c.=" AND registro_enfermedad.idsospecha_diag='$row[0]' AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' AND notificacion_ep.semana_ep='$semana_ep' ";
-                                            $result_c = mysqli_query($link,$sql_c);
-                                            $row_c = mysqli_fetch_array($result_c);
-                                            $casos_semana   = number_format($row_c[0], 0, '.', '.');
+                                            $casos_semana   = number_format($row[2], 0, '.', '.');
                                             echo $casos_semana;?>
                                           </div>
                                         
@@ -163,10 +182,7 @@ if ($semana == '01') {
                     </div>
 
                     <?php
-            $numero=$numero+1;  
-            }
-            while ($row = mysqli_fetch_array($result));
-            } else {
+            $numero=$numero+1;
             }
             ?>
 
