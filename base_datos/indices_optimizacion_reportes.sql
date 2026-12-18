@@ -15,9 +15,30 @@
 --      la creación de cada índice puede tardar desde segundos hasta algunos minutos.
 --      InnoDB permite leer y escribir mientras se crea, pero el servidor estará más cargado.
 --   3. Seleccionar primero la base correcta (ej.: USE safci_db;).
+--   4. ANTES de ejecutar, revisar que no haya consultas largas en curso (ver PASO PREVIO).
+--
+-- ¡IMPORTANTE! Un ALTER TABLE necesita que terminen las consultas que ya están usando la tabla.
+-- Mientras espera ("Waiting for table metadata lock"), TODAS las consultas nuevas sobre esa
+-- tabla quedan en cola y el sistema se bloquea para los usuarios. Por eso este script limita
+-- la espera a 10 segundos: si no consigue la tabla, se detiene con el error
+-- "Lock wait timeout exceeded" SIN bloquear a nadie. En ese caso: revisar el PASO PREVIO,
+-- esperar o cancelar la consulta larga, y volver a ejecutar el script (omite lo ya creado).
 -- =====================================================================================
 
 -- USE safci_db;
+
+-- -------------------------------------------------------------------------------------
+-- PASO PREVIO (ejecutar por separado y revisar): consultas activas que llevan más de 10 s.
+-- Si aparece alguna sobre integrante_cf, carpeta_familiar o nombre, esperar a que termine
+-- o, si es un SELECT colgado (ej.: horas corriendo), cancelarlo con: KILL <id>;
+-- -------------------------------------------------------------------------------------
+-- SELECT id, user, time AS segundos, state AS estado, LEFT(info, 120) AS consulta
+-- FROM information_schema.processlist
+-- WHERE command <> 'Sleep' AND time > 10
+-- ORDER BY time DESC;
+
+-- Máximo 10 segundos esperando el bloqueo de cada tabla (solo afecta a esta sesión)
+SET SESSION lock_wait_timeout = 10;
 
 -- -------------------------------------------------------------------------------------
 -- 1) integrante_cf (idcarpeta_familiar, estado)

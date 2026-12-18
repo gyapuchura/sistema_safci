@@ -13,11 +13,32 @@ if ($semana == '01') {
     $semana_ep = $semana-1;
 }
 
-$iddepartamento = $_GET['iddepartamento'];
+$iddepartamento = isset($_GET['iddepartamento']) ? (int)$_GET['iddepartamento'] : 0;
 
 $sql_dep = " SELECT iddepartamento, departamento FROM departamento WHERE iddepartamento='$iddepartamento'  ";
 $result_dep = mysqli_query($link,$sql_dep);
 $row_dep = mysqli_fetch_array($result_dep);
+
+/* UNA sola consulta en lugar de 1 + una consulta SUM por cada diagnóstico.
+   - en_lista: el diagnóstico aparece si tiene alguna cifra distinta de 0 en
+     notificaciones de la gestión (notificacion_ep.gestion), igual que antes.
+   - casos: suma de cifras de la gestión según registro_enfermedad.gestion, igual que antes. */
+$sql = " SELECT r.idsospecha_diag, s.sospecha_diag,
+                SUM(CASE WHEN r.gestion = '$gestion' THEN r.cifra END) AS casos,
+                MAX(n.gestion = '$gestion' AND r.cifra != 0) AS en_lista
+         FROM notificacion_ep n
+         INNER JOIN registro_enfermedad r ON r.idnotificacion_ep = n.idnotificacion_ep
+         INNER JOIN sospecha_diag s ON s.idsospecha_diag = r.idsospecha_diag
+         WHERE n.iddepartamento = '$iddepartamento' AND n.estado = 'CONSOLIDADO'
+           AND (n.gestion = '$gestion' OR r.gestion = '$gestion')
+         GROUP BY r.idsospecha_diag
+         HAVING en_lista = 1
+         ORDER BY r.idsospecha_diag ";
+$result = mysqli_query($link, $sql);
+$diagnosticos = array();
+while ($row = mysqli_fetch_assoc($result)) {
+    $diagnosticos[] = $row;
+}
 
 ?>
 <!DOCTYPE html>
@@ -62,7 +83,7 @@ $row_dep = mysqli_fetch_array($result_dep);
                 <div class="container-fluid">
 
                 <div class="row">
-                  </br>b
+                  </br>
                 </div>
                     <!-- Page Heading -->
 
@@ -74,14 +95,8 @@ $row_dep = mysqli_fetch_array($result_dep);
 
                     <?php
                     $numero=1;
-                    $sql =" SELECT registro_enfermedad.idsospecha_diag, sospecha_diag.sospecha_diag FROM notificacion_ep, registro_enfermedad, sospecha_diag WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-                    $sql.=" AND registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND notificacion_ep.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' ";
-                    $sql.=" AND registro_enfermedad.cifra !='0' AND notificacion_ep.iddepartamento='$iddepartamento' GROUP BY sospecha_diag.sospecha_diag ORDER BY registro_enfermedad.idsospecha_diag ";
-                    $result = mysqli_query($link,$sql);
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
+                    foreach ($diagnosticos as $d) {
+                        $row = array($d['idsospecha_diag'], $d['sospecha_diag']);
                     ?>
 
                     <div class="row">
@@ -99,12 +114,8 @@ $row_dep = mysqli_fetch_array($result_dep);
                                           </a> 
                                                                                     
                                           <div class="h5 mb-0 font-weight-bold text-gray-800">
-                                          <?php 
-                                            $sql_c =" SELECT sum(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-                                            $sql_c.=" AND registro_enfermedad.idsospecha_diag='$row[0]' AND notificacion_ep.iddepartamento='$iddepartamento' AND registro_enfermedad.gestion='$gestion'  AND notificacion_ep.estado='CONSOLIDADO' ";
-                                            $result_c = mysqli_query($link,$sql_c);
-                                            $row_c = mysqli_fetch_array($result_c);
-                                            $casos_semana   = number_format($row_c[0], 0, '.', '.');
+                                          <?php
+                                            $casos_semana   = number_format($d['casos'], 0, '.', '.');
                                             echo $casos_semana;?>
                                           </div>
                                         
@@ -122,10 +133,7 @@ $row_dep = mysqli_fetch_array($result_dep);
                     </div>
 
                     <?php
-            $numero=$numero+1;  
-            }
-            while ($row = mysqli_fetch_array($result));
-            } else {
+            $numero=$numero+1;
             }
             ?>
 

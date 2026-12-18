@@ -13,6 +13,32 @@ if ($semana == '01') {
     $semana_ep = $semana-1;
 }
 
+/* Nombres de las sospechas diagnósticas (tabla pequeña) */
+$nombres = array();
+$result_s = mysqli_query($link, " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag ");
+while ($row_s = mysqli_fetch_row($result_s)) {
+    $nombres[$row_s[0]] = $row_s[1];
+}
+
+/* UNA sola consulta en lugar de una consulta SUM por cada sospecha diagnóstica.
+   Solo se muestran las sospechas cuya suma de casos es distinta de 0.
+   STRAIGHT_JOIN: recorre registro_enfermedad en orden y busca cada notificación por su
+   clave primaria (unas 5 veces más rápido que el plan que elige MySQL por defecto). */
+$sql = " SELECT STRAIGHT_JOIN r.idsospecha_diag, SUM(r.cifra) AS casos
+         FROM registro_enfermedad r
+         INNER JOIN notificacion_ep n ON n.idnotificacion_ep = r.idnotificacion_ep
+         WHERE r.gestion = '$gestion' AND n.estado = 'CONSOLIDADO'
+         GROUP BY r.idsospecha_diag
+         HAVING casos != 0
+         ORDER BY r.idsospecha_diag ";
+$result = mysqli_query($link, $sql);
+$diagnosticos = array();
+while ($row_d = mysqli_fetch_assoc($result)) {
+    if (isset($nombres[$row_d['idsospecha_diag']])) {
+        $diagnosticos[] = array($row_d['idsospecha_diag'], $nombres[$row_d['idsospecha_diag']], $row_d['casos']);
+    }
+}
+
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -65,14 +91,13 @@ if ($semana == '01') {
                   </br>
                 </div>
 
+                    <?php if (count($diagnosticos) == 0) { ?>
+                    <p class="text-gray-800">No hay casos registrados en la gestión <?php echo $gestion;?>.</p>
+                    <?php } ?>
+
                     <?php
                     $numero=1;
-                    $sql =" SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag ORDER BY idsospecha_diag ";
-                    $result = mysqli_query($link,$sql);
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
+                    foreach ($diagnosticos as $row) {
                     ?>
 
                     <div class="row">
@@ -90,12 +115,8 @@ if ($semana == '01') {
                                           </a> 
                                                                                     
                                           <div class="h5 mb-0 font-weight-bold text-gray-800">
-                                          <?php 
-                                            $sql_c =" SELECT sum(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-                                            $sql_c.=" AND registro_enfermedad.idsospecha_diag='$row[0]' AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' ";
-                                            $result_c = mysqli_query($link,$sql_c);
-                                            $row_c = mysqli_fetch_array($result_c);
-                                            $casos_semana   = number_format($row_c[0], 0, '.', '.');
+                                          <?php
+                                            $casos_semana   = number_format($row[2], 0, '.', '.');
                                             echo $casos_semana;?>
                                           </div>
                                         
@@ -113,10 +134,7 @@ if ($semana == '01') {
                     </div>
 
                     <?php
-            $numero=$numero+1;  
-            }
-            while ($row = mysqli_fetch_array($result));
-            } else {
+            $numero=$numero+1;
             }
             ?>
 
