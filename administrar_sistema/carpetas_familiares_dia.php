@@ -99,10 +99,21 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
     $sql.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia ";
     $sql.=" AND carpeta_familiar.idarea_influencia=area_influencia.idarea_influencia AND carpeta_familiar.fecha_registro='$fecha' ORDER BY carpeta_familiar.hora_registro DESC ";
     $result = mysqli_query($link,$sql);
-    if ($row = mysqli_fetch_array($result)){
-    mysqli_field_seek($result,0);           
-    while ($field = mysqli_fetch_field($result)){
-    } do {
+    $carpetas = array();
+    while ($row = mysqli_fetch_array($result)) { $carpetas[] = $row; }
+
+    // Nombres de los registradores en UNA consulta (antes: una consulta por cada carpeta)
+    $registradores = array();
+    $ids_usr = array();
+    foreach ($carpetas as $c) { if ($c[11] !== null && $c[11] !== '') { $ids_usr[intval($c[11])] = true; } }
+    if (count($ids_usr) > 0) {
+        $sql_r =" SELECT usuarios.idusuario, nombre.nombre, nombre.paterno, nombre.materno FROM usuarios, nombre WHERE  ";
+        $sql_r.=" usuarios.idnombre=nombre.idnombre AND usuarios.idusuario IN (".implode(",", array_keys($ids_usr)).") ";
+        $result_r = mysqli_query($link,$sql_r);
+        while ($row_r = mysqli_fetch_array($result_r)) { $registradores[$row_r[0]] = array($row_r[1], $row_r[2], $row_r[3]); }
+    }
+
+    foreach ($carpetas as $row) {
     ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero;?></td>
@@ -117,10 +128,7 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
               <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $row[6];?> - <?php echo $row[7];?></td>
               <td style="font-size: 12px; font-family: Arial;">
               <?php 
-                $sql_r =" SELECT nombre.nombre, nombre.paterno, nombre.materno FROM usuarios, nombre WHERE  ";
-                $sql_r.=" usuarios.idnombre=nombre.idnombre AND usuarios.idusuario='$row[11]' ";
-                $result_r = mysqli_query($link,$sql_r);
-                $row_r = mysqli_fetch_array($result_r);                    
+                $row_r = isset($registradores[$row[11]]) ? $registradores[$row[11]] : array(null, null, null);
                 echo mb_strtoupper($row_r[0]." ".$row_r[1]." ".$row_r[2]);?>
               </td>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">
@@ -132,9 +140,6 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 	        </tr>
             <?php
         $numero=$numero+1;
-        }
-        while ($row = mysqli_fetch_array($result));
-        } else {
         }
         ?>
 	      </tbody>

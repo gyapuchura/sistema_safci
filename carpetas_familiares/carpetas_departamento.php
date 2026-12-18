@@ -93,55 +93,26 @@ $(function () {
             // Create the chart
 
             <?php
-$sql_t =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' ";
-$result_t = mysqli_query($link,$sql_t);
-$row_t = mysqli_fetch_array($result_t);
-$total = $row_t[0];
+// Carpetas CONSOLIDADAS por departamento en UNA sola consulta (antes: total + una consulta por departamento,
+// repetidas en la tabla). El total es la suma de todos los grupos (incluye departamentos fuera de la lista y NULL).
+$carpetas_por_dep = array();
+$total = 0;
+$result_t = mysqli_query($link," SELECT iddepartamento, count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' GROUP BY iddepartamento ");
+while ($row_t = mysqli_fetch_array($result_t)) {
+    $total += $row_t[1];
+    if ($row_t[0] !== null) { $carpetas_por_dep[$row_t[0]] = $row_t[1]; }
+}
+$cpd = function($id) use ($carpetas_por_dep) { return isset($carpetas_por_dep[$id]) ? $carpetas_por_dep[$id] : "0"; };
 
-$sql_a =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='1' ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-$beni = $row_a[0];
-
-$sql_b =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='2' ";
-$result_b = mysqli_query($link,$sql_b);
-$row_b = mysqli_fetch_array($result_b);
-$cbba =    $row_b[0];
-
-$sql_c =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='3'  ";
-$result_c = mysqli_query($link,$sql_c);
-$row_c = mysqli_fetch_array($result_c);
-$chuquisaca =$row_c[0];
-
-$sql_d =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='4'  ";
-$result_d = mysqli_query($link,$sql_d);
-$row_d = mysqli_fetch_array($result_d);
-$la_paz = $row_d[0];
-
-$sql_e =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='5' ";
-$result_e = mysqli_query($link,$sql_e);
-$row_e = mysqli_fetch_array($result_e);
-$oruro = $row_e[0];
-
-$sql_f =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='6' ";
-$result_f = mysqli_query($link,$sql_f);
-$row_f = mysqli_fetch_array($result_f);
-$pando = $row_f[0];
-
-$sql_g =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='7' ";
-$result_g = mysqli_query($link,$sql_g);
-$row_g = mysqli_fetch_array($result_g);
-$potosi =$row_g[0];
-
-$sql_h =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='8' ";
-$result_h = mysqli_query($link,$sql_h);
-$row_h = mysqli_fetch_array($result_h);
-$santa_cruz = $row_h[0];
-
-$sql_i ="  SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='9' ";
-$result_i = mysqli_query($link,$sql_i);
-$row_i = mysqli_fetch_array($result_i);
-$tarija = $row_i[0];
+$beni       = $cpd(1);
+$cbba       = $cpd(2);
+$chuquisaca = $cpd(3);
+$la_paz     = $cpd(4);
+$oruro      = $cpd(5);
+$pando      = $cpd(6);
+$potosi     = $cpd(7);
+$santa_cruz = $cpd(8);
+$tarija     = $cpd(9);
 
 
 $beni_p         = ($beni*100)/$total;
@@ -245,15 +216,9 @@ TARIJA 	<?php echo $tarija_p;?>%
     $numero=1; 
     $sql =" SELECT iddepartamento, departamento FROM departamento WHERE iddepartamento !='10' ";
     $result = mysqli_query($link,$sql);
-    if ($row = mysqli_fetch_array($result)){
-    mysqli_field_seek($result,0);           
-    while ($field = mysqli_fetch_field($result)){
-    } do {
+    while ($row = mysqli_fetch_array($result)) {
 
-        $sql_depto =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='$row[0]' ";
-        $result_depto = mysqli_query($link,$sql_depto);
-        $row_depto = mysqli_fetch_array($result_depto);
-        $carpetas_d = $row_depto[0];
+        $carpetas_d = $cpd($row[0]); // ya calculado arriba
         $carpetas_depto  = number_format($carpetas_d, 0, '.', '.');
 
 
@@ -276,9 +241,6 @@ TARIJA 	<?php echo $tarija_p;?>%
             <?php
         $numero=$numero+1;
         }
-        while ($row = mysqli_fetch_array($result));
-        } else {
-        }
         ?>
 	      </tbody>
     </table>
@@ -286,25 +248,24 @@ TARIJA 	<?php echo $tarija_p;?>%
 
     
 <?php
-$sql_cf =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO'  ";
-$result_cf = mysqli_query($link,$sql_cf);
-$row_cf = mysqli_fetch_array($result_cf);  
-$total_cf  = number_format($row_cf[0], 0, '.', '.');
+$total_cf  = number_format($total, 0, '.', '.'); // total ya calculado arriba
 ?>
 
 <span style="font-family: Arial; font-size: 12px;"><h4 align="center">TOTAL DE CARPETAS FAMILIARES = <?php echo $total_cf;?> </h4></spam>
 
 <?php
-$sql_p = " SELECT idmunicipio FROM carpeta_familiar WHERE estado='CONSOLIDADO' GROUP BY idmunicipio ";
-$result_p = mysqli_query($link,$sql_p);
-$municipios = mysqli_num_rows($result_p);  
+// Municipios, establecimientos y personal distintos en una sola consulta
+// (igual que GROUP BY + num_rows: un valor NULL cuenta como un grupo)
+$sql_p = " SELECT COUNT(DISTINCT idmunicipio) + COALESCE(MAX(idmunicipio IS NULL),0), ";
+$sql_p.= " COUNT(DISTINCT idestablecimiento_salud) + COALESCE(MAX(idestablecimiento_salud IS NULL),0), ";
+$sql_p.= " COUNT(DISTINCT idusuario) + COALESCE(MAX(idusuario IS NULL),0) FROM carpeta_familiar WHERE estado='CONSOLIDADO' ";
+$row_p = mysqli_fetch_array(mysqli_query($link,$sql_p));
+$municipios = $row_p[0];
 ?>
 <span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE MUNICIPIOS = <?php echo $municipios;?> </h4></spam>
 
 <?php
-$sql_mun =" SELECT idestablecimiento_salud FROM carpeta_familiar WHERE estado='CONSOLIDADO' GROUP BY idestablecimiento_salud ";
-$result_mun = mysqli_query($link,$sql_mun);
-$establecimientos_p = mysqli_num_rows($result_mun);  
+$establecimientos_p = $row_p[1];
 $establecimientos  = number_format($establecimientos_p, 0, '.', '.');
 ?>
 <span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE ESTABLECIMIENTOS DE SALUD = <?php echo $establecimientos;?> </h4></spam>
@@ -319,9 +280,7 @@ $integrantes  = number_format($integrantes_p, 0, '.', '.');
 <span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE INTEGRANTES DE FAMILIA REGISTRADOS = <?php echo $integrantes;?> </h4></spam>
 
 <?php
-$sql_per = " SELECT idusuario FROM carpeta_familiar WHERE estado='CONSOLIDADO' GROUP BY idusuario ";
-$result_per = mysqli_query($link,$sql_per);
-$personal_p = mysqli_num_rows($result_per);  
+$personal_p = $row_p[2];
 $personal  = number_format($personal_p, 0, '.', '.');
 
 ?>

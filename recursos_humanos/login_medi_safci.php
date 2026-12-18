@@ -6,6 +6,10 @@ $fecha_ram	= date("Ymd");
 $fecha 		= date("Y-m-d");
 $gestion    = date("Y");
 
+// Ingresos por día en UNA sola consulta (antes: lista de fechas 2 veces + una consulta por cada día)
+$dias = array(); // cada elemento: array(fecha, cantidad)
+$result = mysqli_query($link," SELECT fecha, COUNT(*) FROM log_login WHERE fecha >= '2024-01-01' GROUP BY fecha ORDER BY fecha ");
+while ($row = mysqli_fetch_array($result)) { $dias[] = $row; }
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -39,48 +43,15 @@ $(function () {
         xAxis: {
             categories: [
  <?php
-$numero = 0;
-$sql = " SELECT fecha FROM log_login WHERE fecha >= '2024-01-01' GROUP BY fecha ORDER BY fecha";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-
-    $fecha_s = explode('-',$row[0]);
-    $fecha_log = $fecha_s[2].'/'.$fecha_s[1].'/'.$fecha_s[0];
-    ?>
-
-             '<?php echo $fecha_log;?>'
-
-                           <?php
-
-$numero++;
-
-if ($numero == $total) {
-
-echo "";
-
-
-}
-else {
-
-
-
-echo ",";
-
-}
-
-
-} while ($row = mysqli_fetch_array($result));
-
-
+if (count($dias) == 0) {
+    echo ",";
 } else {
-
-
-echo ",";
-
+    $cats = array();
+    foreach ($dias as $d) {
+        $fecha_s = explode('-',$d[0]);
+        $cats[] = "'".$fecha_s[2].'/'.$fecha_s[1].'/'.$fecha_s[0]."'";
+    }
+    echo implode(",", $cats);
 }
 ?>
             ],
@@ -112,48 +83,12 @@ echo ",";
             data: [
 
              <?php
-
-$numero = 0;
-$sql = " SELECT fecha FROM log_login WHERE fecha >= '2024-01-01' GROUP BY fecha ORDER BY fecha ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT idlog_login, fecha FROM log_login WHERE fecha='$row[0]'";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_num_rows($result7);
-
-$cifra_diaria = $row7;
-?>
-             <?php echo $cifra_diaria; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
+if (count($dias) == 0) {
+    echo ",";
 } else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
+    $cifras = array();
+    foreach ($dias as $d) { $cifras[] = $d[1]; }
+    echo implode(",", $cifras);
 }
 ?>
             ]
@@ -183,21 +118,23 @@ Si no se encontraron resultados
 		     <!--- <td width="106" style="color: #2D56CF; font-size: 12px; font-family: Arial; text-align: center;">F302A</td>  --->
 	        </tr>
             <?php
-    $numero=1; 
+    $numero=1;
+    $datos_usuario = array(); // un usuario suele repetirse muchas veces en los últimos 100 ingresos: se consulta una sola vez
     $sql =" SELECT idlog_login, usuario, fecha_hora, ip FROM safci_db.log_login ORDER BY idlog_login DESC LIMIT 100 ";
     $result = mysqli_query($link,$sql);
-    if ($row = mysqli_fetch_array($result)){
-    mysqli_field_seek($result,0);           
-    while ($field = mysqli_fetch_field($result)){
-    } do {
+    while ($row = mysqli_fetch_array($result)) {
 
-        $sql2 = " SELECT nombre.nombre, nombre.paterno, nombre.materno, departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud, usuarios.perfil ";
-        $sql2.= " FROM usuarios, nombre, personal, dato_laboral, departamento, municipios, establecimiento_salud  ";
-        $sql2.= " WHERE usuarios.idnombre=nombre.idnombre AND personal.idnombre=nombre.idnombre AND  personal.iddato_laboral=dato_laboral.iddato_laboral ";
-        $sql2.= " AND dato_laboral.iddepartamento=departamento.iddepartamento AND dato_laboral.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud  ";
-        $sql2.= " AND establecimiento_salud.idmunicipio=municipios.idmunicipio AND usuarios.usuario='$row[1]' ";
-        $result2 = mysqli_query($link,$sql2);
-        if ($row2 = mysqli_fetch_array($result2)){
+        $clave_usuario = (string)$row[1];
+        if (!array_key_exists($clave_usuario, $datos_usuario)) {
+            $sql2 = " SELECT nombre.nombre, nombre.paterno, nombre.materno, departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud, usuarios.perfil ";
+            $sql2.= " FROM usuarios, nombre, personal, dato_laboral, departamento, municipios, establecimiento_salud  ";
+            $sql2.= " WHERE usuarios.idnombre=nombre.idnombre AND personal.idnombre=nombre.idnombre AND  personal.iddato_laboral=dato_laboral.iddato_laboral ";
+            $sql2.= " AND dato_laboral.iddepartamento=departamento.iddepartamento AND dato_laboral.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud  ";
+            $sql2.= " AND establecimiento_salud.idmunicipio=municipios.idmunicipio AND usuarios.usuario='".mysqli_real_escape_string($link, $clave_usuario)."' ";
+            $result2 = mysqli_query($link,$sql2);
+            $datos_usuario[$clave_usuario] = $result2 ? mysqli_fetch_array($result2) : null;
+        }
+        if ($row2 = $datos_usuario[$clave_usuario]){
     ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero;?></td>
@@ -214,9 +151,6 @@ Si no se encontraron resultados
             <?php
         }
         $numero=$numero+1;
-        }
-        while ($row = mysqli_fetch_array($result));
-        } else {
         }
         ?>
 	      </tbody>

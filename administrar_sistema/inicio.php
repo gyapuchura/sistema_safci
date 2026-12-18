@@ -166,18 +166,20 @@ $rowus = mysqli_fetch_array($resultus);
             <div class="row no-gutters align-items-center">
                 <div class="col mr-2">
                     <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
-                    N° FICHAS EPIDEMIOLOGICAS:</div>
+                    N° PERSONAS CON HISTORIA CLÍNICA:</div>
                     <div class="h5 mb-0 font-weight-bold text-gray-800">
                     <?php
-                    $sql_f =" SELECT COUNT(idficha_ep) FROM ficha_ep WHERE fecha_registro='$fecha' ";
-                    $result_f = mysqli_query($link,$sql_f);
-                    $fichas_ep_hoy = mysqli_num_rows($result_f);
-                    echo $fichas_ep_hoy;
+                    // Personas distintas (idnombre de la tabla nombre) con al menos una atención médica registrada en atencion_psafci
+                    $sql_hc =" SELECT COUNT(DISTINCT atencion_psafci.idnombre) FROM atencion_psafci, nombre WHERE atencion_psafci.idnombre=nombre.idnombre ";
+                    $result_hc = mysqli_query($link,$sql_hc);
+                    $row_hc = mysqli_fetch_array($result_hc);
+                    $personas_hc = number_format($row_hc[0], 0, '', '.');
+                    echo $personas_hc;
                     ?>
                     </div>
                 </div>
                 <div class="col-auto">
-                    <i class="fas fa-clipboard-list fa-2x text-gray-300"></i>
+                    <i class="fas fa-file-medical fa-2x text-gray-300"></i>
                 </div>
             </div>
         </div>

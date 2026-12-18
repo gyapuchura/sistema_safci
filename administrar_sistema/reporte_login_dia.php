@@ -89,21 +89,59 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 		     <!--- <td width="106" style="color: #2D56CF; font-size: 12px; font-family: Arial; text-align: center;">F302A</td>  --->
 	        </tr>
             <?php
-    $numero=1; 
+    $numero=1;
     $sql =" SELECT idlog_login, usuario, fecha_hora, ip FROM log_login WHERE fecha='$fecha' ORDER BY idlog_login DESC ";
     $result = mysqli_query($link,$sql);
-    if ($row = mysqli_fetch_array($result)){
-    mysqli_field_seek($result,0);           
-    while ($field = mysqli_fetch_field($result)){
-    } do {
+    $ingresos = array();
+    while ($row = mysqli_fetch_array($result)) { $ingresos[] = $row; }
 
-        $sql2 = " SELECT nombre.nombre, nombre.paterno, nombre.materno, departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud, usuarios.perfil ";
-        $sql2.= " FROM usuarios, nombre, personal, dato_laboral, departamento, municipios, establecimiento_salud  ";
-        $sql2.= " WHERE usuarios.idnombre=nombre.idnombre AND personal.idnombre=nombre.idnombre AND  personal.iddato_laboral=dato_laboral.iddato_laboral ";
-        $sql2.= " AND dato_laboral.iddepartamento=departamento.iddepartamento AND dato_laboral.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud  ";
-        $sql2.= " AND establecimiento_salud.idmunicipio=municipios.idmunicipio AND usuarios.usuario='$row[1]' ";
-        $result2 = mysqli_query($link,$sql2);
-        if ($row2 = mysqli_fetch_array($result2)){
+    // Datos de todos los usuarios del día en UNA consulta (antes: una consulta por cada ingreso).
+    $sel_usr = " nombre.nombre, nombre.paterno, nombre.materno, departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud, usuarios.perfil ";
+    $tablas_usr = " usuarios, nombre, personal, dato_laboral, departamento, municipios, establecimiento_salud ";
+    $cond_usr = " usuarios.idnombre=nombre.idnombre AND personal.idnombre=nombre.idnombre AND  personal.iddato_laboral=dato_laboral.iddato_laboral ";
+    $cond_usr.= " AND dato_laboral.iddepartamento=departamento.iddepartamento AND dato_laboral.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud  ";
+    $cond_usr.= " AND establecimiento_salud.idmunicipio=municipios.idmunicipio ";
+
+    $datos_usuario = array(); // clave: usuario tal como figura en log_login
+    $claves = array();
+    foreach ($ingresos as $ing) { $claves[(string)$ing[1]] = true; }
+    if (count($claves) > 0) {
+        // Usuarios del día como tabla derivada: cada fila conserva la clave exacta de log_login
+        // y la comparación usuarios.usuario = clave es la misma que hacía la consulta original.
+        $lista = array();
+        foreach (array_keys($claves) as $k) { $lista[] = "SELECT '".mysqli_real_escape_string($link, (string)$k)."' AS clave"; }
+        $filas_por_clave = array();
+        $sql_u = " SELECT l.clave, ".$sel_usr." FROM (".implode(" UNION ALL ", $lista).") l, ".$tablas_usr;
+        // la clave se convierte a la intercalación de usuarios.usuario: compara igual que el literal de la consulta original
+        $col = mysqli_fetch_array(mysqli_query($link, " SELECT character_set_name, collation_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='usuarios' AND column_name='usuario' "));
+        $clave_sql = $col ? "CONVERT(l.clave USING ".$col[0].") COLLATE ".$col[1] : "l.clave";
+        $sql_u.= " WHERE ".$cond_usr." AND usuarios.usuario=".$clave_sql." ";
+        $result_u = mysqli_query($link, $sql_u);
+        if (!$result_u) {
+            // Si la consulta agrupada fallara (p. ej. por intercalaciones distintas), se usa la consulta original por usuario
+            foreach (array_keys($claves) as $k) { $filas_por_clave[(string)$k] = array(null, null); }
+        }
+        while ($result_u && $fu = mysqli_fetch_array($result_u)) {
+            $filas_por_clave[(string)$fu[0]][] = array($fu[1], $fu[2], $fu[3], $fu[4], $fu[5], $fu[6], $fu[7]);
+        }
+        foreach (array_keys($claves) as $k) {
+            $k = (string)$k;
+            $n = isset($filas_por_clave[$k]) ? count($filas_por_clave[$k]) : 0;
+            if ($n == 0) {
+                $datos_usuario[$k] = null;                 // sin datos: la fila no se muestra (igual que antes)
+            } elseif ($n == 1) {
+                $datos_usuario[$k] = $filas_por_clave[$k][0];
+            } else {
+                // Varias coincidencias (usuario repetido): consulta original, para mostrar la misma fila que antes
+                $result2 = mysqli_query($link, " SELECT ".$sel_usr." FROM ".$tablas_usr." WHERE ".$cond_usr." AND usuarios.usuario='".mysqli_real_escape_string($link, $k)."' ");
+                $datos_usuario[$k] = $result2 ? mysqli_fetch_array($result2) : null;
+            }
+        }
+    }
+
+    foreach ($ingresos as $row) {
+        $clave_usuario = (string)$row[1];
+        if ($row2 = $datos_usuario[$clave_usuario]){
     ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero;?></td>
@@ -120,9 +158,6 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
             <?php
         }
         $numero=$numero+1;
-        }
-        while ($row = mysqli_fetch_array($result));
-        } else {
         }
         ?>
 	      </tbody>
