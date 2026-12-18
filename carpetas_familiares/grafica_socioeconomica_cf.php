@@ -9,6 +9,33 @@ $gestion                = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
+
+// Ítems socioeconómicos (una sola vez, en el orden del gráfico)
+$items = array();
+$result = mysqli_query($link," SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ");
+while ($row = mysqli_fetch_array($result)) { $items[] = $row; }
+
+// Valores distintos registrados (cada uno es una serie del gráfico)
+$valores = array();
+$result2 = mysqli_query($link," SELECT valor FROM socio_economica_cf GROUP BY valor ");
+while ($row2 = mysqli_fetch_array($result2)) { $valores[] = $row2[0]; }
+
+// Todos los conteos en UNA sola pasada (antes: un COUNT por ítem y valor).
+// SUM(valor='x') compara igual que el original (valor='x'), con la misma intercalación.
+$cmp = array("'SI'", "'NO'");
+foreach ($valores as $v) { $cmp[] = "'".mysqli_real_escape_string($link, (string)$v)."'"; }
+$cmp = array_values(array_unique($cmp));
+$sel = array();
+foreach ($cmp as $i => $lit) { $sel[] = "COALESCE(SUM(valor=$lit),0) AS c$i"; }
+$conteos = array(); // $conteos[idsocio_economica][literal] = cantidad
+$result_a = mysqli_query($link," SELECT idsocio_economica, ".implode(", ", $sel)." FROM socio_economica_cf GROUP BY idsocio_economica ");
+while ($row_a = mysqli_fetch_assoc($result_a)) {
+    foreach ($cmp as $i => $lit) { $conteos[$row_a['idsocio_economica']][$lit] = $row_a["c$i"]; }
+}
+function conteo_socio($conteos, $id, $valor, $link) {
+    $lit = "'".mysqli_real_escape_string($link, (string)$valor)."'";
+    return isset($conteos[$id][$lit]) ? $conteos[$id][$lit] : 0;
+}
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -35,33 +62,10 @@ $(function () {
         xAxis: {
             categories: [
 
-                <?php 
-$numero = 0;
-$sql = " SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1]; ?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
+                <?php
+$cats = array();
+foreach ($items as $it) { $cats[] = "'".$it[1]."'"; }
+echo implode(",", $cats);
 ?>
             ],
             crosshair: true
@@ -89,73 +93,14 @@ Si no se encontraron resultados
         series: [
 
 
-            <?php 
-$numero2 = 0;
-$sql2 = " SELECT valor FROM socio_economica_cf GROUP BY valor ";
-$result2 = mysqli_query($link,$sql2);
-$total2 = mysqli_num_rows($result2);
- if ($row2 = mysqli_fetch_array($result2)){
-mysqli_field_seek($result2,0);
-while ($field2 = mysqli_fetch_field($result2)){
-} do {
-	?>
-
-{ name: '<?php  echo $row2[0]; ?>',
-
-    data: [
-<?php 
-$numero3 = 0;
-$sql3 = " SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
- 
-<?php
-$sql_a =" SELECT COUNT(valor) FROM socio_economica_cf WHERE idsocio_economica='$row3[0]' AND valor='$row2[0]' ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-?>
-<?php echo $row_a[0]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
+            <?php
+$series = array();
+foreach ($valores as $v) {
+    $datos = array();
+    foreach ($items as $it) { $datos[] = conteo_socio($conteos, $it[0], $v, $link); }
+    $series[] = "{ name: '".$v."', data: [".implode(",", $datos)."] }";
 }
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-
-
-        ]
-}
-
-<?php 
-$numero2++;
-if ($numero2 == $total2) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row2 = mysqli_fetch_array($result2));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
+echo implode(",", $series);
 ?>
     
     ]
@@ -180,36 +125,19 @@ Si no se encontraron resultados
             $numero = 1;
             $sql = " SELECT idsocio_economica, socio_economica FROM socio_economica ";
             $result = mysqli_query($link,$sql);
-            if ($row = mysqli_fetch_array($result)){
-            mysqli_field_seek($result,0);
-            while ($field = mysqli_fetch_field($result)){
-            } do {
-
-            $sql_si = " SELECT COUNT(valor) FROM socio_economica_cf WHERE idsocio_economica='$row[0]' AND valor='SI' ";
-            $result_si = mysqli_query($link,$sql_si);
-            $row_si = mysqli_fetch_array($result_si);
-            $res_si = $row_si[0];
-
-            $sql_no = " SELECT COUNT(valor) FROM socio_economica_cf WHERE idsocio_economica='$row[0]' AND valor='NO' ";
-            $result_no = mysqli_query($link,$sql_no);
-            $row_no = mysqli_fetch_array($result_no);
-            $res_no = $row_no[0];
-
+            while ($row = mysqli_fetch_array($result)) {
+            $res_si = conteo_socio($conteos, $row[0], 'SI', $link);
+            $res_no = conteo_socio($conteos, $row[0], 'NO', $link);
             ?>
                 <tr>
                     <td width="21" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero;?></td>
                     <td width="315" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $row[1];?></td>
                     <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $res_no;?></td>
                     <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $res_si;?></td>
-                    </tr> 
+                    </tr>
 
                 <?php
-                $numero++;                    
-            } while ($row = mysqli_fetch_array($result));
-            } else {
-            /*
-            Si no se encontraron resultados
-            */
+                $numero++;
             }
             ?>
     </table>

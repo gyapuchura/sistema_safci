@@ -9,6 +9,47 @@ $gestion    = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
+/* ---------------------------------------------------------------------------
+   Antes: la lista de fechas se consultaba 3 veces, más 2 consultas por fecha que traían
+   las filas solo para contarlas; 10 consultas para el resumen; y 2 consultas por cada
+   fila de la tabla (hasta 1.000). Ahora: 6 consultas en total, mismos resultados.
+   --------------------------------------------------------------------------- */
+
+/* Atenciones por fecha: en consulta (tipo 1) y en visita familiar (tipo 2) */
+$sql = " SELECT fecha_registro, SUM(idtipo_consulta='1') AS consulta, SUM(idtipo_consulta='2') AS visita
+         FROM atencion_psafci GROUP BY fecha_registro ORDER BY fecha_registro ";
+$result = mysqli_query($link,$sql);
+$js_fechas   = array();
+$js_consulta = array();
+$js_visita   = array();
+while ($row = mysqli_fetch_assoc($result)) {
+    $fecha_s = explode('-',$row['fecha_registro']);
+    $js_fechas[] = "'" . $fecha_s[2].'/'.$fecha_s[1].'/'.$fecha_s[0] . "'";
+    /* una fecha vacía no coincide con ninguna fila en la consulta por fecha de antes */
+    $js_consulta[] = $row['fecha_registro'] === null ? 0 : (int)$row['consulta'];
+    $js_visita[]   = $row['fecha_registro'] === null ? 0 : (int)$row['visita'];
+}
+/* mismo formato que antes: si no hay fechas se imprime "," */
+$txt_fechas   = count($js_fechas) ? implode(',', $js_fechas)   : ',';
+$txt_consulta = count($js_fechas) ? implode(',', $js_consulta) : ',';
+$txt_visita   = count($js_fechas) ? implode(',', $js_visita)   : ',';
+
+/* Resumen: todos los conteos en UNA consulta.
+   Municipios, establecimientos y médicos = valores distintos; un valor vacío cuenta como
+   uno más, igual que el GROUP BY + mysqli_num_rows de antes. */
+$sql_res = " SELECT COUNT(idatencion_psafci) AS total,
+                    COALESCE(SUM(idrepeticion ='1'), 0) AS nuevas,
+                    COALESCE(SUM(idrepeticion ='2'), 0) AS repetidas,
+                    COALESCE(SUM(idtipo_consulta='1'), 0) AS en_consulta,
+                    COALESCE(SUM(idtipo_consulta='2'), 0) AS en_visita,
+                    COALESCE(SUM(idtipo_atencion='1'), 0) AS morbilidad,
+                    COALESCE(SUM(idtipo_atencion='2'), 0) AS preventivas,
+                    COUNT(DISTINCT idmunicipio) + COALESCE(MAX(idmunicipio IS NULL), 0) AS municipios,
+                    COUNT(DISTINCT idestablecimiento_salud) + COALESCE(MAX(idestablecimiento_salud IS NULL), 0) AS establecimientos,
+                    COUNT(DISTINCT idusuario) + COALESCE(MAX(idusuario IS NULL), 0) AS medicos
+             FROM atencion_psafci ";
+$resumen = mysqli_fetch_assoc(mysqli_query($link, $sql_res));
+
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -41,50 +82,7 @@ $(function () {
         },
         xAxis: {
             categories: [
- <?php
-$numero = 0;
-$sql = " SELECT fecha_registro FROM atencion_psafci GROUP BY fecha_registro ORDER BY fecha_registro ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-
-    $fecha_s = explode('-',$row[0]);
-    $fecha_log = $fecha_s[2].'/'.$fecha_s[1].'/'.$fecha_s[0];
-    ?>
-
-             '<?php echo $fecha_log;?>'
-
-                           <?php
-
-$numero++;
-
-if ($numero == $total) {
-
-echo "";
-
-
-}
-else {
-
-
-
-echo ",";
-
-}
-
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-echo ",";
-
-}
-?>
+             <?php echo $txt_fechas; ?>
             ],
             plotBands: [{ // visualize the weekend
                 from: 4.5,
@@ -113,51 +111,7 @@ echo ",";
             name: 'EN CONSULTA',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT fecha_registro FROM atencion_psafci GROUP BY fecha_registro ORDER BY fecha_registro ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT idatencion_psafci, fecha_registro FROM atencion_psafci WHERE fecha_registro='$row[0]' AND idtipo_consulta='1'";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_num_rows($result7);
-
-$cifra_diaria = $row7;
-?>
-             <?php echo $cifra_diaria; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php echo $txt_consulta; ?>
             ]
         },
  
@@ -166,51 +120,7 @@ Si no se encontraron resultados
             name: 'EN VISITA FAMILIAR',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT fecha_registro FROM atencion_psafci GROUP BY fecha_registro ORDER BY fecha_registro ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT idatencion_psafci, fecha_registro FROM atencion_psafci WHERE fecha_registro='$row[0]' AND idtipo_consulta='2' ";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_num_rows($result7);
-
-$cifra_diaria2 = $row7;
-?>
-             <?php echo $cifra_diaria2; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php echo $txt_visita; ?>
             ]
         }
 
@@ -231,94 +141,47 @@ Si no se encontraron resultados
   <tbody>
     <tr>
       <td width="444"><span style="font-family: Arial; font-size: 16px; color: #000000; text-align: center;">N° TOTAL ATENCIONES REGISTRADAS =
-          <?php 
-    $sql_ps =" SELECT count(idatencion_psafci) FROM atencion_psafci ";
-    $result_ps = mysqli_query($link,$sql_ps);
-    $row_ps = mysqli_fetch_array($result_ps);
-    $atenciones_ps  = number_format($row_ps[0], 0, '.', '.');
-    echo $atenciones_ps;?>
+          <?php echo number_format($resumen["total"], 0, ".", ".");?>
       </span></td>
       <td width="446">
         <span style="font-family: Arial; font-size: 16px; color: #ff70c6 ; text-align: center;">N° ATENCIONES NUEVAS = 
-          <?php 
-    $sql_vf =" SELECT count(idatencion_psafci) FROM atencion_psafci WHERE idrepeticion ='1' ";
-    $result_vf = mysqli_query($link,$sql_vf);
-    $row_vf = mysqli_fetch_array($result_vf);
-    $visita  = number_format($row_vf[0], 0, '.', '.');
-    echo $visita;?></span>
+          <?php echo number_format($resumen["nuevas"], 0, ".", ".");?></span>
       </td>
     </tr>
     <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #008f39 ; text-align: center;">N° ATENCIONES EN CONSULTA = 
-            <?php 
-            $sql_con =" SELECT count(idatencion_psafci) FROM atencion_psafci WHERE idtipo_consulta='1' ";
-            $result_con = mysqli_query($link,$sql_con);
-            $row_con = mysqli_fetch_array($result_con);
-            $consulta  = number_format($row_con[0], 0, '.', '.');
-            echo $consulta?>
+          <?php echo number_format($resumen["en_consulta"], 0, ".", ".");?>
       </span></td>
       <td>
         <span style="font-family: Arial; font-size: 16px; color: #ff70c6 ; text-align: center;">N° ATENCIONES REPETIDAS = 
-            <?php 
-            $sql_vf =" SELECT count(idatencion_psafci) FROM atencion_psafci WHERE idrepeticion ='2' ";
-            $result_vf = mysqli_query($link,$sql_vf);
-            $row_vf = mysqli_fetch_array($result_vf);
-            $visita  = number_format($row_vf[0], 0, '.', '.');
-            echo $visita;?></span>
+          <?php echo number_format($resumen["repetidas"], 0, ".", ".");?></span>
       </td>
     </tr>
     <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #008f39 ; text-align: center;">N° ATENCIONES EN VISITA FAMILIAR =
-          <?php 
-    $sql_vf =" SELECT count(idatencion_psafci) FROM atencion_psafci WHERE idtipo_consulta='2' ";
-    $result_vf = mysqli_query($link,$sql_vf);
-    $row_vf = mysqli_fetch_array($result_vf);
-    $visita  = number_format($row_vf[0], 0, '.', '.');
-    echo $visita;?>
+          <?php echo number_format($resumen["en_visita"], 0, ".", ".");?>
       </span></td>
       <td>
           <span style="font-family: Arial; font-size: 16px; color: #000000; text-align: center;">N° DE MUNICIPIOS =
-          <?php 
-            $sql_mun =" SELECT idmunicipio FROM atencion_psafci GROUP BY idmunicipio ";
-            $result_mun = mysqli_query($link,$sql_mun);
-            $municipios = mysqli_num_rows($result_mun);
-            echo $municipios;?>
+          <?php echo $resumen["municipios"];?>
       </td>
     </tr>
         <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° ATENCIONES POR MORBILIDAD =
-          <?php 
-    $sql_vf =" SELECT count(idatencion_psafci) FROM atencion_psafci WHERE idtipo_atencion='1' ";
-    $result_vf = mysqli_query($link,$sql_vf);
-    $row_vf = mysqli_fetch_array($result_vf);
-    $visita  = number_format($row_vf[0], 0, '.', '.');
-    echo $visita;?>
+          <?php echo number_format($resumen["morbilidad"], 0, ".", ".");?>
       </span></td>
       <td>
           <span style="font-family: Arial; font-size: 16px; color: #000000; text-align: center;">N° DE ESTABLECIMIENTOS DE SALUD =
-          <?php 
-            $sql_es =" SELECT idestablecimiento_salud FROM atencion_psafci GROUP BY idestablecimiento_salud ";
-            $result_es = mysqli_query($link,$sql_es);
-            $establecimientos = mysqli_num_rows($result_es);
-            echo $establecimientos;?>
+          <?php echo $resumen["establecimientos"];?>
       </td>
     </tr>
     <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° ATENCIONES PREVENTIVAS =
-          <?php 
-    $sql_vf =" SELECT count(idatencion_psafci) FROM atencion_psafci WHERE idtipo_atencion='2' ";
-    $result_vf = mysqli_query($link,$sql_vf);
-    $row_vf = mysqli_fetch_array($result_vf);
-    $visita  = number_format($row_vf[0], 0, '.', '.');
-    echo $visita;?>
+          <?php echo number_format($resumen["preventivas"], 0, ".", ".");?>
       </span></td>
       <td>
           <span style="font-family: Arial; font-size: 16px; color: #000000; text-align: center;">N° DE MÉDICOS =
-          <?php 
-            $sql_op =" SELECT idusuario FROM atencion_psafci GROUP BY idusuario ";
-            $result_op = mysqli_query($link,$sql_op);
-            $medicos = mysqli_num_rows($result_op);
-            echo $medicos;?>
+          <?php echo $resumen["medicos"];?>
       </td>
     </tr>
   </tbody>
@@ -344,7 +207,7 @@ Si no se encontraron resultados
 		     <!--- <td width="106" style="color: #2D56CF; font-size: 12px; font-family: Arial; text-align: center;">F302A</td>  --->
 	        </tr>
             <?php
-    $numero=1; 
+    $numero=1;
     $sql =" SELECT atencion_psafci.idatencion_psafci, atencion_psafci.codigo, nombre.nombre, nombre.paterno, nombre.materno, ";
     $sql.=" departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud, tipo_consulta.tipo_consulta,  ";
     $sql.=" tipo_atencion.tipo_atencion,atencion_psafci.fecha_registro, atencion_psafci.hora_registro, atencion_psafci.idusuario  ";
@@ -353,10 +216,44 @@ Si no se encontraron resultados
     $sql.=" AND atencion_psafci.idmunicipio=municipios.idmunicipio AND atencion_psafci.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud  ";
     $sql.=" AND atencion_psafci.idtipo_atencion=tipo_atencion.idtipo_atencion ORDER BY atencion_psafci.idatencion_psafci DESC  LIMIT 500";
     $result = mysqli_query($link,$sql);
-    if ($row = mysqli_fetch_array($result)){
-    mysqli_field_seek($result,0);           
-    while ($field = mysqli_fetch_field($result)){
-    } do {
+    $filas = array();
+    $ids_usuario = array();
+    while ($row = mysqli_fetch_array($result)) {
+        $filas[] = $row;
+        $ids_usuario[(int)$row[12]] = true;
+    }
+
+    /* Nombre y cargo de los médicos: 2 consultas para todos (antes 2 por cada fila) */
+    $nombre_usuario = array();
+    $cargo_usuario  = array();
+    if (count($ids_usuario) > 0) {
+        $lista_ids = implode(',', array_keys($ids_usuario));
+
+        $sql_r =" SELECT usuarios.idusuario, nombre.nombre, nombre.paterno, nombre.materno FROM usuarios, nombre WHERE  ";
+        $sql_r.=" usuarios.idnombre=nombre.idnombre AND usuarios.idusuario IN ($lista_ids) ";
+        $result_r = mysqli_query($link,$sql_r);
+        while ($rr = mysqli_fetch_row($result_r)) {
+            if (!isset($nombre_usuario[$rr[0]])) { $nombre_usuario[$rr[0]] = array($rr[1], $rr[2], $rr[3]); }
+        }
+
+        /* cargo con el idcargo_organigrama más alto de cada médico (antes: ORDER BY ... DESC LIMIT 1) */
+        $sql_c =" SELECT dato_laboral.idusuario, MAX(dato_laboral.idcargo_organigrama) FROM usuarios, dato_laboral, cargo_organigrama  ";
+        $sql_c.=" WHERE dato_laboral.idusuario=usuarios.idusuario AND dato_laboral.idcargo_organigrama=cargo_organigrama.idcargo_organigrama ";
+        $sql_c.=" AND usuarios.idusuario IN ($lista_ids) GROUP BY dato_laboral.idusuario ";
+        $result_c = mysqli_query($link,$sql_c);
+        $id_cargo = array();
+        while ($rc = mysqli_fetch_row($result_c)) {
+            $id_cargo[$rc[0]] = $rc[1];
+        }
+        if (count($id_cargo) > 0) {
+            $result_cn = mysqli_query($link, " SELECT idcargo_organigrama, cargo_organigrama FROM cargo_organigrama WHERE idcargo_organigrama IN (" . implode(',', array_map('intval', array_unique($id_cargo))) . ") ");
+            $nombre_cargo = array();
+            while ($rn = mysqli_fetch_row($result_cn)) { $nombre_cargo[$rn[0]] = $rn[1]; }
+            foreach ($id_cargo as $u => $c) { $cargo_usuario[$u] = isset($nombre_cargo[$c]) ? $nombre_cargo[$c] : null; }
+        }
+    }
+
+    foreach ($filas as $row) {
     ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero;?></td>
@@ -372,20 +269,12 @@ Si no se encontraron resultados
               <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $row[9];?></td>
               <td style="font-size: 12px; font-family: Arial;">
               <?php 
-                $sql_r =" SELECT nombre.nombre, nombre.paterno, nombre.materno FROM usuarios, nombre WHERE  ";
-                $sql_r.=" usuarios.idnombre=nombre.idnombre AND usuarios.idusuario='$row[12]' ";
-                $result_r = mysqli_query($link,$sql_r);
-                $row_r = mysqli_fetch_array($result_r);                    
+                $row_r = isset($nombre_usuario[$row[12]]) ? $nombre_usuario[$row[12]] : array(null, null, null);
                 echo mb_strtoupper($row_r[0]." ".$row_r[1]." ".$row_r[2]);?>
               </td>
               <td style="font-size: 12px; font-family: Arial;">
               <?php 
-                $sql_c =" SELECT dato_laboral.idcargo_organigrama, cargo_organigrama.cargo_organigrama FROM usuarios, dato_laboral, cargo_organigrama  ";
-                $sql_c.=" WHERE dato_laboral.idusuario=usuarios.idusuario AND dato_laboral.idcargo_organigrama=cargo_organigrama.idcargo_organigrama ";
-                $sql_c.=" AND usuarios.idusuario='$row[12]' ORDER BY dato_laboral.idcargo_organigrama DESC LIMIT 1 ";
-                $result_c = mysqli_query($link,$sql_c);
-                $row_c = mysqli_fetch_array($result_c);                    
-                echo $row_c[1];?>
+                echo isset($cargo_usuario[$row[12]]) ? $cargo_usuario[$row[12]] : null;?>
             </td>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">
               <?php 
@@ -396,9 +285,6 @@ Si no se encontraron resultados
 	        </tr>
             <?php
         $numero=$numero+1;
-        }
-        while ($row = mysqli_fetch_array($result));
-        } else {
         }
         ?>
 	      </tbody>

@@ -1,6 +1,6 @@
 <?php  include("../cabf.php");?>
 <?php  include("../inc.config.php");?>
-<?php 
+<?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram				= date("Ymd");
 $fecha 					= date("Y-m-d");
@@ -8,6 +8,68 @@ $gestion                = date("Y");
 
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
+
+/* ---------------------------------------------------------------------------
+   Antes: 1 consulta por riesgo para el gráfico, 3 por riesgo para la tabla y 6 para el
+   resumen; varias traían TODAS las filas a PHP solo para contarlas (mysqli_num_rows).
+   Ahora: 6 consultas que cuentan en la base de datos, con los MISMOS filtros.
+   --------------------------------------------------------------------------- */
+
+/* Riesgos personales (tabla pequeña) */
+$riesgos = array();
+$result_rp = mysqli_query($link, " SELECT idriesgo_personal_vf, riesgo_personal_vf, color, color_valor FROM riesgo_personal_vf ORDER BY idriesgo_personal_vf ");
+while ($row_rp = mysqli_fetch_array($result_rp)) {
+    $riesgos[] = $row_rp;
+}
+
+/* Seguimientos e integrantes por riesgo (una sola consulta).
+   integrantes = integrantes distintos; un idintegrante_cf vacío cuenta como uno más,
+   igual que el GROUP BY + mysqli_num_rows de antes. */
+$sql_s = " SELECT s.idriesgo_personal_vf, COUNT(s.idseguimiento_cf) AS seguimientos,
+                  COUNT(DISTINCT s.idintegrante_cf) + MAX(s.idintegrante_cf IS NULL) AS integrantes
+           FROM seguimiento_cf s
+           INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = s.idcarpeta_familiar
+           GROUP BY s.idriesgo_personal_vf ";
+$result_s = mysqli_query($link, $sql_s);
+$seg_riesgo = array();
+while ($row_s = mysqli_fetch_assoc($result_s)) {
+    $seg_riesgo[$row_s['idriesgo_personal_vf']] = $row_s;
+}
+
+/* Visitas planificadas y realizadas por riesgo (una sola consulta).
+   Los totales nacionales son la suma de todos los grupos (incluye riesgo vacío, como antes). */
+$sql_v = " SELECT s.idriesgo_personal_vf, COUNT(v.idvisita_cf) AS visitas,
+                  COALESCE(SUM(v.idestado_visita_cf = '3'), 0) AS realizadas
+           FROM visita_cf v
+           INNER JOIN seguimiento_cf s ON v.idseguimiento_cf = s.idseguimiento_cf
+           INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = s.idcarpeta_familiar
+           GROUP BY s.idriesgo_personal_vf ";
+$result_v = mysqli_query($link, $sql_v);
+$vis_riesgo = array();
+$total_planificadas = 0;
+$total_realizadas   = 0;
+while ($row_v = mysqli_fetch_assoc($result_v)) {
+    $vis_riesgo[$row_v['idriesgo_personal_vf']] = $row_v;
+    $total_planificadas += (int)$row_v['visitas'];
+    $total_realizadas   += (int)$row_v['realizadas'];
+}
+
+/* Resumen nacional: se cuenta en la base de datos en lugar de traer las filas */
+$row_t = mysqli_fetch_row(mysqli_query($link, " SELECT COUNT(*) FROM carpeta_familiar WHERE estado='CONSOLIDADO' "));
+$carpetizacion = (int)$row_t[0];
+
+$row_t = mysqli_fetch_row(mysqli_query($link, " SELECT COUNT(*) FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' "));
+$integrantes_carpetizados = (int)$row_t[0];
+
+$row_t = mysqli_fetch_row(mysqli_query($link, " SELECT COUNT(DISTINCT seguimiento_cf.idcarpeta_familiar) FROM seguimiento_cf, carpeta_familiar WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' "));
+$familias_planificadas = (int)$row_t[0];
+
+$row_t = mysqli_fetch_row(mysqli_query($link, " SELECT COUNT(DISTINCT seguimiento_cf.idintegrante_cf) + COALESCE(MAX(seguimiento_cf.idintegrante_cf IS NULL), 0) FROM seguimiento_cf, carpeta_familiar WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar "));
+$integrantes_seguimiento = (int)$row_t[0];
+
+/* Para el % de cumplimiento (misma fórmula que antes) */
+$row_pr = array($total_planificadas);
+$row_re = array($total_realizadas);
 
 ?>
 <!DOCTYPE HTML>
@@ -35,33 +97,10 @@ $(function () {
         xAxis: {
             categories: [
 
-                <?php 
-$numero = 0;
-$sql = " SELECT idriesgo_personal_vf, riesgo_personal_vf FROM riesgo_personal_vf WHERE idriesgo_personal_vf != '15' ORDER BY idriesgo_personal_vf ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1];?>'
-
 <?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
+$txt = array();
+foreach ($riesgos as $r) { if ($r[0] != '15') { $txt[] = " '" . $r[1] . "'"; } }
+echo implode(",", $txt);
 ?>
             ],
             crosshair: true
@@ -93,35 +132,9 @@ Si no se encontraron resultados
 
     data: [
 <?php 
-$numero3 = 0;
-$sql3 = " SELECT idriesgo_personal_vf, riesgo_personal_vf FROM riesgo_personal_vf WHERE idriesgo_personal_vf != '15' ORDER BY idriesgo_personal_vf ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
- 
-<?php
-$sql_a =" SELECT COUNT(seguimiento_cf.idseguimiento_cf) FROM seguimiento_cf, carpeta_familiar  ";
-$sql_a.=" WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql_a.=" AND seguimiento_cf.idriesgo_personal_vf='$row3[0]'  ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-?>
-<?php echo $row_a[0]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-}
+$txt = array();
+foreach ($riesgos as $r) { if ($r[0] != '15') { $txt[] = isset($seg_riesgo[$r[0]]) ? $seg_riesgo[$r[0]]['seguimientos'] : 0; } }
+echo implode(",", $txt);
 ?>
 
 
@@ -154,34 +167,11 @@ echo ",";
     </tr>
             <?php 
             $numero3 = 1;
-            $sql = " SELECT idriesgo_personal_vf, riesgo_personal_vf, color, color_valor FROM riesgo_personal_vf ORDER BY idriesgo_personal_vf ";
-            $result = mysqli_query($link,$sql);
-            $total = mysqli_num_rows($result);
-            if ($row = mysqli_fetch_array($result)){
-            mysqli_field_seek($result,0);
-            while ($field = mysqli_fetch_field($result)){
-            } do { 
-                
-                $sql_int =" SELECT seguimiento_cf.idintegrante_cf FROM seguimiento_cf, carpeta_familiar  ";
-                $sql_int.=" WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_int.=" AND seguimiento_cf.idriesgo_personal_vf='$row[0]' GROUP BY seguimiento_cf.idintegrante_cf ";
-                $result_int = mysqli_query($link,$sql_int);
-                $integrantes = mysqli_num_rows($result_int);              
-                
-                $sql_vf =" SELECT visita_cf.idvisita_cf FROM visita_cf, seguimiento_cf, carpeta_familiar ";
-                $sql_vf.=" WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_vf.=" AND seguimiento_cf.idriesgo_personal_vf='$row[0]'  ";
-                $result_vf = mysqli_query($link,$sql_vf);
-                $visitas = mysqli_num_rows($result_vf);
-
-                $sql_vfr =" SELECT visita_cf.idvisita_cf FROM visita_cf, seguimiento_cf, carpeta_familiar ";
-                $sql_vfr.=" WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_vfr.=" AND seguimiento_cf.idriesgo_personal_vf='$row[0]' AND visita_cf.idestado_visita_cf='3' ";
-                $result_vfr = mysqli_query($link,$sql_vfr);
-                $visitas_r  = mysqli_num_rows($result_vfr);
-
-                $visitas_nr = $visitas-$visitas_r;
-                
+            foreach ($riesgos as $row) {
+                $integrantes = isset($seg_riesgo[$row[0]]) ? (int)$seg_riesgo[$row[0]]['integrantes'] : 0;
+                $visitas     = isset($vis_riesgo[$row[0]]) ? (int)$vis_riesgo[$row[0]]['visitas']    : 0;
+                $visitas_r   = isset($vis_riesgo[$row[0]]) ? (int)$vis_riesgo[$row[0]]['realizadas'] : 0;
+                $visitas_nr  = $visitas-$visitas_r;
                 ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero3;?></td>
@@ -200,8 +190,6 @@ echo ",";
 	        </tr>
                 <?php 
                 $numero3=$numero3+1;
-                } while ($row = mysqli_fetch_array($result));
-                } else {
                 }
                 ?>
 	      </tbody>
@@ -214,13 +202,7 @@ echo ",";
 
     <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE FAMILIAS CARPETIZADAS =
-  <?php
-    $sql_cf =" SELECT idcarpeta_familiar FROM carpeta_familiar WHERE estado='CONSOLIDADO' ";
-    $result_cf = mysqli_query($link,$sql_cf);
-    $carpetizacion = mysqli_num_rows($result_cf);  
-    $carpetizacion_nal  = number_format($carpetizacion, 0, '', '.');
-    echo $carpetizacion_nal;
-  ?>
+  <?php echo number_format($carpetizacion, 0, "", "."); ?>
       </span></td>
       <td width="400">
 
@@ -229,14 +211,7 @@ echo ",";
 
         <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE INTEGRANTES CARPETIZADOS =
-    <?php
-      $sql_int =" SELECT integrante_cf.idintegrante_cf FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-      $sql_int.=" AND carpeta_familiar.estado='CONSOLIDADO' ";
-      $result_int = mysqli_query($link,$sql_int);
-      $integrantes = mysqli_num_rows($result_int);  
-      $integrantes_cf  = number_format($integrantes, 0, '.', '.');
-      echo $integrantes_cf;
-    ?>
+    <?php echo number_format($integrantes_carpetizados, 0, ".", "."); ?>
       </span></br></br></td>
       <td width="400">
 
@@ -245,13 +220,7 @@ echo ",";
 
     <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE FAMILIAS CON PLANIFICACIÓN DE VISITAS =
-    <?php 
-    $sql_cf =" SELECT seguimiento_cf.idcarpeta_familiar FROM seguimiento_cf, carpeta_familiar WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-    $sql_cf.=" AND carpeta_familiar.estado='CONSOLIDADO' GROUP BY seguimiento_cf.idcarpeta_familiar ";
-    $result_cf = mysqli_query($link,$sql_cf);
-    $row_cf = mysqli_num_rows($result_cf);
-    $seguimientos_cf  = number_format($row_cf, 0, '.', '.');
-    echo $seguimientos_cf;?>
+    <?php echo number_format($familias_planificadas, 0, ".", ".");?>
       </span></td>
       <td width="400">
 
@@ -259,15 +228,7 @@ echo ",";
     </tr>
     <tr>
       <td width="600"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° DE INTEGRANTES CON SEGUIMIENTOS PLANIFICADOS =
-          <?php 
-
-    $sql_seg =" SELECT seguimiento_cf.idintegrante_cf FROM seguimiento_cf, carpeta_familiar  ";
-    $sql_seg.=" WHERE seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-    $sql_seg.=" GROUP BY seguimiento_cf.idintegrante_cf ";
-    $result_seg = mysqli_query($link,$sql_seg);
-    $row_seg = mysqli_num_rows($result_seg); 
-    $seguimientos_int  = number_format($row_seg, 0, '.', '.');
-    echo $seguimientos_int;?>
+    <?php echo number_format($integrantes_seguimiento, 0, ".", ".");?>
       </span></td>
       <td width="400">
 
@@ -275,26 +236,14 @@ echo ",";
     </tr>
     <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° TOTAL DE VISITAS PLANIFICADAS =
-          <?php 
-    $sql_pr =" SELECT count(visita_cf.idvisita_cf) FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf  ";
-    $sql_pr.=" AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-    $result_pr = mysqli_query($link,$sql_pr);
-    $row_pr = mysqli_fetch_array($result_pr);
-    $planificadas  = number_format($row_pr[0], 0, '.', '.');
-    echo $planificadas?>
+    <?php echo number_format($total_planificadas, 0, ".", ".")?>
       </span></td>
      <td width="400">
       </td>
     </tr>
     <tr>
       <td><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">N° TOTAL DE VISITAS REALIZADAS =
-          <?php 
-    $sql_re =" SELECT count(visita_cf.idvisita_cf) FROM visita_cf, seguimiento_cf, carpeta_familiar WHERE visita_cf.idseguimiento_cf=seguimiento_cf.idseguimiento_cf  ";
-    $sql_re.=" AND seguimiento_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND visita_cf.idestado_visita_cf='3' ";
-    $result_re = mysqli_query($link,$sql_re);
-    $row_re = mysqli_fetch_array($result_re);
-    $realizadas  = number_format($row_re[0], 0, '.', '.');
-    echo $realizadas;?>
+    <?php echo number_format($total_realizadas, 0, ".", ".");?>
       </span></td>
      <td width="400"><span style="font-family: Arial; font-size: 16px; color: #2D56CF; text-align: center;">
         % DE CUMPLIMIENTO DE VISITAS = 

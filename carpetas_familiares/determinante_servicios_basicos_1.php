@@ -62,43 +62,24 @@ $(function () {
                     $row0 = mysqli_fetch_array($result0);
                     $total = $row0[0];
 
-                    $numero = 0;
+                    // Ítems y su conteo: se calculan UNA sola vez y se reutilizan en el gráfico y en la tabla.
+                    // Se mantiene un conteo por ítem (no GROUP BY): con los índices simples de
+                    // determinante_salud_cf, MariaDB resuelve cada conteo cruzando índices (rápido),
+                    // mientras que un GROUP BY obliga a leer cientos de miles de filas (mucho más lento).
+                    $items = array();
                     $sql = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iddeterminante_salud='1' AND idcat_determinante_salud='1' ";
                     $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_c= " SELECT count(*) FROM determinante_salud_cf WHERE iddeterminante_salud='1' AND idcat_determinante_salud='1' AND iditem_determinante_salud='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
+                    while ($row = mysqli_fetch_array($result)) {
+                        $sql_c= " SELECT count(*) FROM determinante_salud_cf WHERE iddeterminante_salud='1' AND idcat_determinante_salud='1' AND iditem_determinante_salud='$row[0]' ";
+                        $row_c = mysqli_fetch_array(mysqli_query($link,$sql_c));
+                        $conteo = $row_c[0];
+                        $p_conteo   = ($conteo*100)/$total;
+                        $items[] = array('nombre' => $row[1], 'conteo' => $conteo, 'porcentaje' => number_format($p_conteo, 2, '.', ''));
                     }
+
+                    $puntos = array();
+                    foreach ($items as $it) { $puntos[] = "['".$it['nombre']."', ".$it['porcentaje']."]"; }
+                    echo implode(",", $puntos);
                     ?>
             ]
         }]
@@ -125,38 +106,17 @@ $(function () {
     </tr>
 <?php
                     $numero = 1;
-                    $sql = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iddeterminante_salud='1' AND idcat_determinante_salud='1' ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_c= " SELECT count(iddeterminante_salud_cf) FROM determinante_salud_cf WHERE iddeterminante_salud='1' AND idcat_determinante_salud='1' AND iditem_determinante_salud='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
+                    foreach ($items as $it) {
                     ?>
                         <tr>
                             <td width="21" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero;?></td>
-                            <td width="315" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $row[1];?></td>
-                            <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $porcentaje;?></td>
-                            <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $conteo;?></td>
-                            </tr> 
+                            <td width="315" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $it['nombre'];?></td>
+                            <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $it['porcentaje'];?></td>
+                            <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $it['conteo'];?></td>
+                            </tr>
 
                         <?php
-                        $numero++;                    
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
+                        $numero++;
                     }
                     ?>
                     </table>
