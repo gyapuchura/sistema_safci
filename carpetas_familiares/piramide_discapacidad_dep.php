@@ -24,16 +24,6 @@ $result_t = mysqli_query($link, $sql_t);
 $row_t = mysqli_fetch_array($result_t);
 $tipo_dis = $row_t ? $row_t[1] : '';
 
-/* Regulador del eje: total de registros en carpetas CONSOLIDADAS del departamento */
-$sqlav = " SELECT COUNT(*) FROM carpeta_familiar c
-           INNER JOIN integrante_discapacidad x ON x.idcarpeta_familiar = c.idcarpeta_familiar
-           WHERE c.iddepartamento = $iddepartamento AND c.estado = 'CONSOLIDADO'
-             AND x.idnivel_discapacidad_cf = $idnivel_discapacidad_cf
-             AND x.idtipo_discapacidad_cf = $idtipo_discapacidad_cf ";
-$resultav = mysqli_query($link, $sqlav);
-$rowav = mysqli_fetch_array($resultav);
-$regulador = $rowav[0] / 10;
-
 /* Grupos etáreos (una sola vez) */
 $grupos = array();
 $result = mysqli_query($link, " SELECT idgrupo_etareo_cf, grupo_etareo_cf FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ");
@@ -41,11 +31,12 @@ while ($row = mysqli_fetch_assoc($result)) {
     $grupos[] = $row;
 }
 
-/* UNA sola consulta agregada (por grupo etáreo y género) en lugar de una consulta
-   por cada grupo y género. Mismos filtros que la versión anterior. */
+/* UNA sola consulta agregada (por grupo etáreo y género).
+   Cuenta PERSONAS distintas (antes contaba registros: quien tenia el mismo registro repetido se
+   contaba dos veces), igual que los reportes de barras. */
 $sql = " SELECT i.idgrupo_etareo_cf,
-                SUM(n.idgenero = 2) AS masculino,
-                SUM(n.idgenero = 1) AS femenino
+                COUNT(DISTINCT CASE WHEN n.idgenero = 2 THEN i.idintegrante_cf END) AS masculino,
+                COUNT(DISTINCT CASE WHEN n.idgenero = 1 THEN i.idintegrante_cf END) AS femenino
          FROM integrante_discapacidad x
          INNER JOIN integrante_cf i ON i.idintegrante_cf = x.idintegrante_cf
          INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = i.idcarpeta_familiar
@@ -72,6 +63,25 @@ foreach ($grupos as $g) {
     $data_masc[]  = -1 * (int)($c ? $c['masculino'] : 0);
     $data_fem[]   = (int)($c ? $c['femenino'] : 0);
 }
+
+/* Tabla por grupo etáreo: usa los mismos conteos del gráfico (no hace consultas nuevas) */
+$filas_tabla = array();
+$total_masc  = 0;
+$total_fem   = 0;
+$mayor_barra = 0;
+foreach ($grupos as $k => $g) {
+    $m = -1 * $data_masc[$k];
+    $f = $data_fem[$k];
+    $filas_tabla[] = array($g['grupo_etareo_cf'], $m, $f, $m + $f);
+    $total_masc += $m;
+    $total_fem  += $f;
+    $mayor_barra = max($mayor_barra, $m, $f);
+}
+$total_general = $total_masc + $total_fem;   // total de integrantes con la discapacidad
+
+/* Regulador del eje: la decima parte del total (como antes), pero nunca menor que la barra mas larga
+   para que ninguna barra quede cortada */
+$regulador = max($total_general / 10, ceil($mayor_barra * 1.05));
 
 $titulo = 'PIRÁMIDE DISCAPACIDAD ' . mb_strtoupper($tipo_dis) . ' ' . mb_strtoupper($nivel) . ' - DEPARTAMENTO DE ' . $departamento_cf . ' ';
 ?>
@@ -195,6 +205,53 @@ $(function () {
 </div>
 
 <div id="container" style="min-width: 410px; max-width: 800px; height: 600px; margin: 0 auto"></div>
+
+<style>
+.tabla-etareo { border-collapse: collapse; margin: 25px auto 30px auto; font-family: Arial, Helvetica, sans-serif; font-size: 12px; min-width: 500px; }
+.tabla-etareo caption { font-weight: bold; font-size: 13px; padding: 6px; }
+.tabla-etareo th, .tabla-etareo td { border: 1px solid #cccccc; padding: 5px 12px; }
+.tabla-etareo thead th { background: #434348; color: #ffffff; text-align: center; }
+.tabla-etareo thead th.masc { background: #7cb5ec; color: #ffffff; }
+.tabla-etareo thead th.fem { background: #f15c80; color: #ffffff; }
+.tabla-etareo td.num { text-align: right; white-space: nowrap; }
+.tabla-etareo td.n { text-align: center; }
+.tabla-etareo td.tot { font-weight: bold; }
+.tabla-etareo tbody tr:nth-child(even) { background: #f7f7f7; }
+.tabla-etareo tfoot td { background: #e6e6e6; font-weight: bold; }
+</style>
+<table class="tabla-etareo">
+    <caption><?php echo htmlspecialchars('INTEGRANTES CON DISCAPACIDAD ' . mb_strtoupper(trim($tipo_dis . ' ' . $nivel)) . ' POR GRUPO ETÁREO Y GÉNERO - DEPARTAMENTO: ' . mb_strtoupper($departamento_cf)); ?></caption>
+    <thead>
+        <tr>
+            <th>N°</th>
+            <th>GRUPO ETÁREO</th>
+            <th class="masc">MASCULINO</th>
+            <th class="fem">FEMENINO</th>
+            <th>TOTAL</th>
+        </tr>
+    </thead>
+    <tbody>
+<?php foreach ($filas_tabla as $k => $f) { ?>
+        <tr>
+            <td class="n"><?php echo $k + 1; ?></td>
+            <td><?php echo htmlspecialchars($f[0]); ?></td>
+            <td class="num"><?php echo number_format($f[1], 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($f[2], 0, ',', '.'); ?></td>
+            <td class="num tot"><?php echo number_format($f[3], 0, ',', '.'); ?></td>
+        </tr>
+<?php } ?>
+    </tbody>
+    <tfoot>
+        <tr>
+            <td></td>
+            <td>TOTAL INTEGRANTES CON LA DISCAPACIDAD</td>
+            <td class="num"><?php echo number_format($total_masc, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_fem, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_general, 0, ',', '.'); ?></td>
+        </tr>
+    </tfoot>
+</table>
+<p>&nbsp;</p>
 
 <script>
     // Evitamos que el usuario baje por la página mientras carga

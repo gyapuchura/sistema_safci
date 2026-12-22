@@ -6,6 +6,63 @@ $fecha_ram				= date("Ymd");
 $fecha 					= date("Y-m-d");
 $gestion                = date("Y");
 
+/* Una sola consulta para categorias y datos (antes se ejecutaba dos veces).
+   STRAIGHT_JOIN: recorre integrante_factor_riesgo y accede a carpeta_familiar por PK
+   (~1,0 s frente a ~1,6 s del plan anterior). Los nombres se unen despues de agrupar. */
+$sql = " SELECT d.iddepartamento, d.departamento, t.total ";
+$sql.= " FROM ( SELECT STRAIGHT_JOIN c.iddepartamento, COUNT(DISTINCT i.idintegrante_cf) AS total ";
+$sql.= "        FROM integrante_factor_riesgo i ";
+$sql.= "        JOIN carpeta_familiar c ON i.idcarpeta_familiar = c.idcarpeta_familiar ";
+$sql.= "        WHERE c.estado = 'CONSOLIDADO' ";
+$sql.= "        GROUP BY c.iddepartamento ) t ";
+$sql.= " JOIN departamento d ON d.iddepartamento = t.iddepartamento ";
+$sql.= " ORDER BY t.total DESC ";
+$result = mysqli_query($link, $sql);
+
+$categorias = array();
+$datos      = array();
+$fr_por_dep = array();   // iddepartamento => array(nombre, integrantes con factores de riesgo)
+if ($result) {
+    while ($row = mysqli_fetch_row($result)) {
+        $categorias[] = $row[1];
+        $datos[]      = (int)$row[2];
+        $fr_por_dep[$row[0]] = array($row[1], (int)$row[2]);
+    }
+}
+
+/* Segundo grafico: % con factores de riesgo respecto al total de integrantes carpetizados del departamento.
+   Total = integrantes carpetizados (integrante_cf de carpetas CONSOLIDADO) por iddepartamento. */
+$integrantes_dep = array();
+$result_hab = mysqli_query($link, "SELECT STRAIGHT_JOIN c.iddepartamento, COUNT(i.idintegrante_cf) FROM integrante_cf i JOIN carpeta_familiar c ON i.idcarpeta_familiar = c.idcarpeta_familiar WHERE c.estado = 'CONSOLIDADO' GROUP BY c.iddepartamento");
+if ($result_hab) {
+    while ($row = mysqli_fetch_row($result_hab)) {
+        $integrantes_dep[$row[0]] = (int)$row[1];
+    }
+}
+
+$porcentajes = array();
+foreach ($fr_por_dep as $iddep => $d) {
+    $tot = isset($integrantes_dep[$iddep]) ? $integrantes_dep[$iddep] : 0;
+    $porcentajes[] = array(
+        'name' => $d[0],
+        'y'    => $tot > 0 ? round($d[1] * 100 / $tot, 2) : 0,
+        'fr'   => number_format($d[1], 0, ',', '.'),
+        'tot'  => number_format($tot, 0, ',', '.')
+    );
+}
+/* Ordenado de mayor a menor porcentaje */
+usort($porcentajes, function ($a, $b) { return $b['y'] == $a['y'] ? 0 : ($b['y'] > $a['y'] ? 1 : -1); });
+$categorias_pct = array();
+foreach ($porcentajes as $p) { $categorias_pct[] = $p['name']; }
+
+/* Totales nacionales para la tabla (solo departamentos con registros) */
+$total_fr  = 0;
+$total_int = 0;
+foreach ($fr_por_dep as $iddep => $d) {
+    $total_fr  += $d[1];
+    $total_int += isset($integrantes_dep[$iddep]) ? $integrantes_dep[$iddep] : 0;
+}
+$total_pct = $total_int > 0 ? round($total_fr * 100 / $total_int, 2) : 0;
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -16,6 +73,13 @@ $gestion                = date("Y");
 		<script type="text/javascript" src="../sala_situacional/jquery.min.js"></script>
 		<style type="text/css">
 ${demo.css}
+.tabla-pct { border-collapse: collapse; margin: 25px auto 30px auto; font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
+.tabla-pct caption { font-weight: bold; font-size: 13px; padding: 6px; }
+.tabla-pct th, .tabla-pct td { border: 1px solid #cccccc; padding: 6px 10px; text-align: right; white-space: nowrap; }
+.tabla-pct thead th { background: #e4d354; color: #333333; text-align: center; }
+.tabla-pct tbody th { background: #f5f5f5; text-align: left; }
+.tabla-pct .total { background: #fbf6d0; font-weight: bold; }
+.tabla-pct tr.fila-pct td { font-weight: bold; }
 		</style>
 		<script type="text/javascript">
 $(function () {
@@ -30,39 +94,7 @@ $(function () {
             text: 'Fuente: REGISTRO SISTEMA MEDI-SAFCI'
         },
         xAxis: {
-            categories: [
-
-                <?php 
-$numero = 0;
-$sql = " SELECT d.iddepartamento, d.departamento, COUNT(distinct i.idintegrante_cf) as total ";
-$sql.= " FROM integrante_factor_riesgo i, departamento d, carpeta_familiar c WHERE c.iddepartamento=d.iddepartamento ";
-$sql.= " AND c.estado='CONSOLIDADO' AND i.idcarpeta_familiar=c.idcarpeta_familiar AND c.estado='CONSOLIDADO' GROUP BY d.iddepartamento ORDER BY total DESC ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1];?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-            ],
+            categories: <?php echo json_encode($categorias, JSON_UNESCAPED_UNICODE); ?>,
             crosshair: true
         },
         yAxis: {
@@ -87,49 +119,56 @@ Si no se encontraron resultados
             }
         },
         series: [
-
-
 { name: 'Con Factores de Riesgo',
 
-    data: [
-<?php 
-$numero3 = 0;
-$sql3 = " SELECT d.iddepartamento, d.departamento, COUNT(distinct i.idintegrante_cf) as total ";
-$sql3.= " FROM integrante_factor_riesgo i, departamento d, carpeta_familiar c WHERE c.iddepartamento=d.iddepartamento ";
-$sql3.= " AND c.estado='CONSOLIDADO' AND i.idcarpeta_familiar=c.idcarpeta_familiar AND c.estado='CONSOLIDADO' GROUP BY d.iddepartamento ORDER BY total DESC ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
-
-
-<?php  echo $row3[2]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
+    data: <?php echo json_encode($datos); ?>
 }
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-
-
-        ]
-}
-
-    
     ]
+    });
+
+    $('#container_pct').highcharts({
+        chart: {
+            type: 'column'
+        },
+        title: {
+            text: 'GRUPO II - FACTORES DE RIESGO - % RESPECTO AL TOTAL DE INTEGRANTES CARPETIZADOS'
+        },
+        subtitle: {
+            text: 'Fuente: REGISTRO SISTEMA MEDI-SAFCI (total: integrantes carpetizados)'
+        },
+        xAxis: {
+            categories: <?php echo json_encode($categorias_pct, JSON_UNESCAPED_UNICODE); ?>,
+            crosshair: true
+        },
+        yAxis: {
+            min: 0,
+            title: {
+                text: '% DE INTEGRANTES CARPETIZADOS'
+            },
+            labels: {
+                format: '{value} %'
+            }
+        },
+        tooltip: {
+            headerFormat: '<span style="font-size:10px">{point.key}</span><table>',
+            pointFormat: '<tr><td style="padding:0">Porcentaje: </td><td style="padding:0"><b>{point.y:.2f} %</b></td></tr>' +
+                '<tr><td style="padding:0">Con factores de riesgo: </td><td style="padding:0"><b>{point.fr}</b></td></tr>' +
+                '<tr><td style="padding:0">Integrantes carpetizados: </td><td style="padding:0"><b>{point.tot}</b></td></tr>',
+            footerFormat: '</table>',
+            useHTML: true
+        },
+        plotOptions: {
+            column: {
+                pointPadding: 0.2,
+                borderWidth: 0,
+                dataLabels: { enabled: true, format: '{point.y:.2f} %' }
+            }
+        },
+        series: [{
+            name: '% Con Factores de Riesgo',
+            color: '#e4d354',
+            data: <?php echo json_encode($porcentajes, JSON_UNESCAPED_UNICODE); ?>
+        }]
     });
 });
 		</script>
@@ -140,7 +179,45 @@ Si no se encontraron resultados
 
 <div id="container" style="min-width: 410px; height: 400px; margin: 0 auto"></div>
 
+<div id="container_pct" style="min-width: 410px; height: 400px; margin: 30px auto 0 auto"></div>
 
+<div style="overflow-x: auto;">
+<table class="tabla-pct">
+    <caption>GRUPO II - FACTORES DE RIESGO POR DEPARTAMENTO</caption>
+    <thead>
+        <tr>
+            <th>DETALLE</th>
+<?php foreach ($porcentajes as $p) { ?>
+            <th><?php echo htmlspecialchars($p['name']); ?></th>
+<?php } ?>
+            <th class="total">TOTAL</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <th>Con factores de riesgo</th>
+<?php foreach ($porcentajes as $p) { ?>
+            <td><?php echo $p['fr']; ?></td>
+<?php } ?>
+            <td class="total"><?php echo number_format($total_fr, 0, ',', '.'); ?></td>
+        </tr>
+        <tr>
+            <th>Integrantes carpetizados</th>
+<?php foreach ($porcentajes as $p) { ?>
+            <td><?php echo $p['tot']; ?></td>
+<?php } ?>
+            <td class="total"><?php echo number_format($total_int, 0, ',', '.'); ?></td>
+        </tr>
+        <tr class="fila-pct">
+            <th>% de integrantes carpetizados</th>
+<?php foreach ($porcentajes as $p) { ?>
+            <td><?php echo number_format($p['y'], 2, ',', '.'); ?> %</td>
+<?php } ?>
+            <td class="total"><?php echo number_format($total_pct, 2, ',', '.'); ?> %</td>
+        </tr>
+    </tbody>
+</table>
+</div>
 
 	</body>
 </html>
