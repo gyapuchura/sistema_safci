@@ -14,16 +14,7 @@ $idfactor_riesgo_cf = isset($_GET['idfactor_riesgo_cf']) ? (int)$_GET['idfactor_
 $sql_fr = " SELECT  idfactor_riesgo_cf, factor_riesgo_cf FROM factor_riesgo_cf WHERE idfactor_riesgo_cf='$idfactor_riesgo_cf' ";
 $result_fr = mysqli_query($link,$sql_fr);
 $row_fr = mysqli_fetch_array($result_fr);
-$riesgo = $row_fr[1];
-
-$sqlav = " SELECT count(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, carpeta_familiar  ";
-$sqlav.= " WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sqlav.= " AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='$idfactor_riesgo_cf' ";
-$resultav = mysqli_query($link,$sqlav);
-$rowav = mysqli_fetch_array($resultav);
-
-$regulador = $rowav[0]/10;
-
+$riesgo = $row_fr ? $row_fr[1] : '';
 
 /* Grupos etáreos (una sola vez) */
 $grupos = array();
@@ -32,14 +23,19 @@ while ($row_ge = mysqli_fetch_assoc($result_ge)) {
     $grupos[] = $row_ge;
 }
 
-/* UNA sola consulta agregada por grupo etáreo y género (antes: una consulta por cada
-   grupo y género). Mismos filtros que la versión anterior. */
-$sql_conteo = " SELECT integrante_cf.idgrupo_etareo_cf, SUM(nombre.idgenero = 2) AS masculino, SUM(nombre.idgenero = 1) AS femenino FROM integrante_factor_riesgo, integrante_cf, nombre, carpeta_familiar  ";
-$sql_conteo.= " WHERE integrante_cf.idnombre=nombre.idnombre AND integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar   ";
-$sql_conteo.= " AND integrante_factor_riesgo.idintegrante_cf=integrante_cf.idintegrante_cf";
-$sql_conteo.= " AND integrante_cf.estado='CONSOLIDADO' AND carpeta_familiar.estado='CONSOLIDADO' ";
-$sql_conteo.= " AND integrante_factor_riesgo.idfactor_riesgo_cf='$idfactor_riesgo_cf'  ";
-$sql_conteo.= " GROUP BY integrante_cf.idgrupo_etareo_cf ";
+/* UNA sola consulta agregada (por grupo etáreo y género).
+   Cuenta PERSONAS distintas con el factor de riesgo (antes contaba registros: quien tenia el mismo
+   factor registrado mas de una vez se contaba varias veces), igual que la versión departamental. */
+$sql_conteo = " SELECT i.idgrupo_etareo_cf,
+                COUNT(DISTINCT CASE WHEN n.idgenero = 2 THEN i.idintegrante_cf END) AS masculino,
+                COUNT(DISTINCT CASE WHEN n.idgenero = 1 THEN i.idintegrante_cf END) AS femenino
+         FROM integrante_factor_riesgo x
+         INNER JOIN integrante_cf i ON i.idintegrante_cf = x.idintegrante_cf
+         INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = i.idcarpeta_familiar
+         INNER JOIN nombre n ON n.idnombre = i.idnombre
+         WHERE x.idfactor_riesgo_cf = $idfactor_riesgo_cf
+           AND c.estado = 'CONSOLIDADO' AND i.estado = 'CONSOLIDADO'
+         GROUP BY i.idgrupo_etareo_cf ";
 $result_conteo = mysqli_query($link, $sql_conteo);
 $conteos = array();
 while ($row_c = mysqli_fetch_assoc($result_conteo)) {
@@ -56,6 +52,12 @@ foreach ($grupos as $g) {
     $data_masc[]  = -1 * (int)($c ? $c['masculino'] : 0);
     $data_fem[]   = (int)($c ? $c['femenino'] : 0);
 }
+
+/* Regulador del eje: la decima parte del total de personas, pero nunca menor que la barra mas
+   larga para que ninguna barra quede cortada */
+$total_personas = array_sum($data_fem) - array_sum($data_masc);
+$mayor_barra    = max(max($data_fem), -min($data_masc));
+$regulador      = max($total_personas / 10, ceil($mayor_barra * 1.05));
 ?>
 
 <!DOCTYPE HTML>
@@ -178,6 +180,63 @@ $(function () {
 </div>
 
 <div id="container" style="min-width: 410px; max-width: 800px; height: 600px; margin: 0 auto"></div>
+
+<style>
+.tabla-etareo { border-collapse: collapse; margin: 25px auto 30px auto; font-family: Arial, Helvetica, sans-serif; font-size: 12px; min-width: 500px; }
+.tabla-etareo caption { font-weight: bold; font-size: 13px; padding: 6px; }
+.tabla-etareo th, .tabla-etareo td { border: 1px solid #cccccc; padding: 5px 12px; }
+.tabla-etareo thead th { background: #434348; color: #ffffff; text-align: center; }
+.tabla-etareo thead th.masc { background: #7cb5ec; color: #ffffff; }
+.tabla-etareo thead th.fem { background: #f15c80; color: #ffffff; }
+.tabla-etareo td.num { text-align: right; white-space: nowrap; }
+.tabla-etareo td.n { text-align: center; }
+.tabla-etareo td.tot { font-weight: bold; }
+.tabla-etareo tbody tr:nth-child(even) { background: #f7f7f7; }
+.tabla-etareo tfoot td { background: #e6e6e6; font-weight: bold; }
+</style>
+<?php
+/* Tabla por grupo etáreo: usa los mismos conteos del gráfico (no hace consultas nuevas) */
+$total_masc = 0;
+$total_fem  = 0;
+?>
+<table class="tabla-etareo">
+    <caption><?php echo htmlspecialchars('INTEGRANTES CON ' . mb_strtoupper($riesgo) . ' POR GRUPO ETÁREO Y GÉNERO - NACIONAL'); ?></caption>
+    <thead>
+        <tr>
+            <th>N°</th>
+            <th>GRUPO ETÁREO</th>
+            <th class="masc">MASCULINO</th>
+            <th class="fem">FEMENINO</th>
+            <th>TOTAL</th>
+        </tr>
+    </thead>
+    <tbody>
+<?php foreach ($grupos as $i => $g) {
+    $m = -$data_masc[$i];
+    $f = $data_fem[$i];
+    $total_masc += $m;
+    $total_fem  += $f;
+?>
+        <tr>
+            <td class="n"><?php echo $i + 1; ?></td>
+            <td><?php echo htmlspecialchars($g['grupo_etareo_cf']); ?></td>
+            <td class="num"><?php echo number_format($m, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($f, 0, ',', '.'); ?></td>
+            <td class="num tot"><?php echo number_format($m + $f, 0, ',', '.'); ?></td>
+        </tr>
+<?php } ?>
+    </tbody>
+    <tfoot>
+        <tr>
+            <td></td>
+            <td>TOTAL INTEGRANTES CON EL FACTOR DE RIESGO</td>
+            <td class="num"><?php echo number_format($total_masc, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_fem, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_masc + $total_fem, 0, ',', '.'); ?></td>
+        </tr>
+    </tfoot>
+</table>
+<p>&nbsp;</p>
 
 <script>
     // Evitamos que el usuario baje por la página mientras carga
