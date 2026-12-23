@@ -5,8 +5,8 @@ date_default_timezone_set('America/La_Paz');
 $fecha_ram	    = date("Ymd");
 $fecha 		    = date("Y-m-d");
 
-$gestion_ss     = $_GET['gestion'];
-$idcat_registro = $_GET['idcat_registro'];
+$gestion_ss     = (int)$_GET['gestion'];
+$idcat_registro = (int)$_GET['idcat_registro'];
 
 $sql_cat    = " SELECT idcat_registro, cat_registro FROM cat_registro WHERE idcat_registro ='$idcat_registro' ";
 $result_cat = mysqli_query($link,$sql_cat);
@@ -23,6 +23,72 @@ $row_cat    = mysqli_fetch_array($result_cat);
 		<style type="text/css">
         ${demo.css}
 		</style>
+		<style type="text/css">
+        #pantalla-carga {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background-color: rgba(255, 255, 255, 0.95);
+            z-index: 9999999;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            transition: opacity 0.5s ease;
+            font-family: Arial, sans-serif;
+        }
+        .spinner-loader {
+            width: 60px;
+            height: 60px;
+            border: 6px solid #f3f3f3;
+            border-top: 6px solid #2D55C7;
+            border-radius: 50%;
+            animation: girar 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        .texto-loader {
+            color: #2D55C7;
+            font-size: 18px;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }
+        @keyframes girar {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        body.bloqueado { overflow: hidden; }
+		</style>
+	</head>
+	<body>
+<div id="pantalla-carga">
+    <div class="spinner-loader"></div>
+    <div class="texto-loader">Procesando REGISTRO DE ENFERMEDADES, por favor espere...</div>
+</div>
+<script>document.body.classList.add('bloqueado');</script>
+<?php
+    // Enviar la pantalla de carga al navegador antes de la consulta pesada
+    if (ob_get_level() == 0) ob_start();
+    echo str_pad('', 4096); // relleno de 4KB para forzar el vaciado en servidores con GZIP
+    ob_flush();
+    flush();
+/* Una sola consulta: suma de cifras por sospecha diagnóstica (antes 2 consultas por diagnóstico, repetidas para gráfico y tabla) */
+$sql_enf = " SELECT re.idsospecha_diag, sd.sospecha_diag, SUM(re.cifra) ";
+$sql_enf.= " FROM registro_enfermedad re, notificacion_ep n, sospecha_diag sd ";
+$sql_enf.= " WHERE re.idnotificacion_ep=n.idnotificacion_ep AND re.idsospecha_diag=sd.idsospecha_diag ";
+$sql_enf.= " AND sd.idcat_registro='$idcat_registro' AND re.cifra !='0' AND re.gestion='$gestion_ss' ";
+$sql_enf.= " AND n.estado='CONSOLIDADO' ";
+$sql_enf.= " GROUP BY re.idsospecha_diag ORDER BY re.idsospecha_diag ";
+$result_enf = mysqli_query($link,$sql_enf);
+
+$enfermedades = array();
+$total = null;
+while ($row_enf = mysqli_fetch_array($result_enf)) {
+    $enfermedades[] = $row_enf;
+    $total += $row_enf[2];
+}
+?>
 		<script type="text/javascript">
 $(function () {
     $('#container').highcharts({
@@ -56,47 +122,18 @@ $(function () {
             name: 'Porcentaje',
             data: [
                 <?php
-                    $sql0 = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-                    $sql0.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-                    $sql0.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND sospecha_diag.idcat_registro='$idcat_registro' AND  ";
-                    $sql0.= " registro_enfermedad.cifra !='0' AND registro_enfermedad.gestion='$gestion_ss' AND notificacion_ep.estado='CONSOLIDADO' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
                     $numero = 0;
-                    $sql = " SELECT registro_enfermedad.idsospecha_diag FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-                    $sql.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-                    $sql.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND sospecha_diag.idcat_registro='$idcat_registro' ";
-                    $sql.= " AND notificacion_ep.estado='CONSOLIDADO' AND  registro_enfermedad.cifra !='0' ";
-                    $sql.= " AND registro_enfermedad.gestion='$gestion_ss' GROUP BY registro_enfermedad.idsospecha_diag ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
+                    $conteo_tipo = count($enfermedades);
+                    foreach ($enfermedades as $row) {
 
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t    = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag ='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t    = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-                    $sql_c.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-                    $sql_c.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND sospecha_diag.idcat_registro='$idcat_registro' ";
-                    $sql_c.= " AND registro_enfermedad.cifra !='0' AND registro_enfermedad.idsospecha_diag='$row[0]'  ";
-                    $sql_c.= " AND registro_enfermedad.gestion='$gestion_ss' AND notificacion_ep.estado='CONSOLIDADO' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
+                    $conteo = $row[2];
 
                     $p_conteo   = ($conteo*100)/$total;
                     $porcentaje    = number_format($p_conteo, 2, '.', '');
 
                     ?>
 
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
+                    ['<?php echo $row[1];?>', <?php echo $porcentaje;?>]
 
                         <?php
                         $numero++;
@@ -106,12 +143,7 @@ $(function () {
                         else {
                         echo ",";
                         }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
+
                     }
                     ?>
 
@@ -120,8 +152,6 @@ $(function () {
     });
 });
 		</script>
-	</head>
-	<body>
 <span style="font-size: 12px"></span><span style="font-family: Arial"></span><span style="font-size: 12px"></span><span style="font-size: 12px"></span>
 <script src="../js/highcharts.js"></script>
 <script src="../js/highcharts-3d.js"></script>
@@ -141,38 +171,13 @@ $(function () {
 
 <?php
 
-$sql_ta = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-$sql_ta.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-$sql_ta.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND sospecha_diag.idcat_registro='$idcat_registro' AND  ";
-$sql_ta.= " registro_enfermedad.cifra !='0' AND registro_enfermedad.gestion='$gestion_ss' AND notificacion_ep.estado='CONSOLIDADO' ";
-$result_ta = mysqli_query($link,$sql_ta);
-$row_ta = mysqli_fetch_array($result_ta);
-$total_ta = $row_ta[0];
+$total_ta = $total;
 
 $numeroa = 1;
-$sqla = " SELECT registro_enfermedad.idsospecha_diag FROM registro_enfermedad, notificacion_ep, sospecha_diag   ";
-$sqla.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND ";
-$sqla.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND sospecha_diag.idcat_registro='$idcat_registro' ";
-$sqla.= " AND notificacion_ep.estado='CONSOLIDADO' AND  registro_enfermedad.cifra !='0' ";
-$sqla.= " AND registro_enfermedad.gestion='$gestion_ss' GROUP BY registro_enfermedad.idsospecha_diag ";
-$resulta = mysqli_query($link,$sqla);
- if ($rowa = mysqli_fetch_array($resulta)){
-mysqli_field_seek($resulta,0);
-while ($fielda = mysqli_fetch_field($resulta)){
-} do {
+foreach ($enfermedades as $rowa) {
 
-$sql_ta = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag ='$rowa[0]' ";
-$result_ta = mysqli_query($link,$sql_ta);
-$row_ta = mysqli_fetch_array($result_ta);
-
-$sql_ca = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-$sql_ca.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-$sql_ca.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND sospecha_diag.idcat_registro='$idcat_registro' ";
-$sql_ca.= " AND registro_enfermedad.cifra !='0' AND registro_enfermedad.idsospecha_diag='$rowa[0]'  ";
-$sql_ca.= " AND registro_enfermedad.gestion='$gestion_ss' AND notificacion_ep.estado='CONSOLIDADO' ";
-$result_ca = mysqli_query($link,$sql_ca);
-$row_ca = mysqli_fetch_array($result_ca);
-$conteoa = $row_ca[0];
+$row_ta  = $rowa;
+$conteoa = $rowa[2];
 
 $p_conteoa   = ($conteoa*100)/$total_ta;
 
@@ -192,11 +197,6 @@ $porcentajea = number_format($p_conteoa, 2, '.', '');
         </tr>   
         <?php
         $numeroa=$numeroa+1;
-} while ($rowa = mysqli_fetch_array($resulta));
-} else {
-/*
-Si no se encontraron resultados
-*/
 }
 ?>
         <tr>
@@ -208,5 +208,17 @@ Si no se encontraron resultados
         </tr>
     </table>
 
+<script>
+    window.addEventListener('load', function() {
+        var loader = document.getElementById('pantalla-carga');
+        if (loader) {
+            loader.style.opacity = '0';
+            setTimeout(function() {
+                loader.style.display = 'none';
+                document.body.classList.remove('bloqueado');
+            }, 500);
+        }
+    });
+</script>
 	</body>
 </html>
