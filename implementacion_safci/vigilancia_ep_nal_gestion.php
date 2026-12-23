@@ -36,7 +36,7 @@ $row_c = mysqli_fetch_array($result_c);
             </div>
 
             <div class="col-sm-3">                
-            <a class="btn btn-info btn-icon-split" href="piramide_sospechas_nal_gestion.php?sospecha_diag_nal=<?php echo $idsospecha_diag_nal;?>&gestion=<?php echo $gestion_ss;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=900,height=400,scrollbars=YES,top=50,left=300'); return false;">
+            <a class="btn btn-info btn-icon-split" href="piramide_sospechas_nal_gestion.php?sospecha_diag_nal=<?php echo $idsospecha_diag_nal;?>&gestion=<?php echo $gestion_ss;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=900,height=800,scrollbars=YES,top=50,left=300'); return false;">
             <span class="icon text-white-50">
                 <i class="fas fa-book"></i>
             </span>

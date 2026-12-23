@@ -20,7 +20,7 @@ $row_sos = mysqli_fetch_array($result_sos);
 		<title>SOSPECHAS-ETAREO-SAFCI</title>
 
 		<script type="text/javascript" src="../sala_situacional/jquery.min.js"></script>
-		<script src="../js/highcharts.js"></script>
+		<script src="../js/piramide.js"></script>
 		<script src="../js/modules/exporting.js"></script>
 		<style type="text/css">
         #pantalla-carga {
@@ -58,6 +58,12 @@ $row_sos = mysqli_fetch_array($result_sos);
             100% { transform: rotate(360deg); }
         }
         body.bloqueado { overflow: hidden; }
+
+        .tabla-piramide { width: 600px; border-collapse: collapse; margin: 10px auto 30px auto; font-family: Arial; font-size: 12px; }
+        .tabla-piramide th { color: #2D56CF; border: 1px solid #999; padding: 4px; }
+        .tabla-piramide td { border: 1px solid #999; padding: 4px; text-align: center; }
+        .tabla-piramide td.izq { text-align: left; }
+        .tabla-piramide .total td { font-weight: bold; }
 		</style>
 	</head>
 	<body>
@@ -98,13 +104,17 @@ $regulador = $total_casos/4;
 $categorias_txt = array();
 $masculino_txt  = array();
 $femenino_txt   = array();
+$filas_cuadro   = array();   // array(grupo, masculino, femenino)
 $result_ge = mysqli_query($link, " SELECT idgrupo_etareo, grupo_etareo FROM grupo_etareo ORDER BY idgrupo_etareo ");
 while ($row_ge = mysqli_fetch_array($result_ge)) {
     $m = isset($sumas['2-' . $row_ge[0]]) ? $sumas['2-' . $row_ge[0]] : null;
     $f = isset($sumas['1-' . $row_ge[0]]) ? $sumas['1-' . $row_ge[0]] : null;
     $categorias_txt[] = "'" . $row_ge[1] . "'";
-    $masculino_txt[]  = "-" . ($m === null ? 0 : $m);
+    /* Masculino va a la izquierda (negativo). Se imprime el número ya negado: con una suma
+       negativa (registros con cifra < 0) el antiguo "-" . valor daba "--2" y el gráfico no se dibujaba. */
+    $masculino_txt[]  = ($m === null || (int)$m == 0) ? "-0" : (string)(-(int)$m);
     $femenino_txt[]   = ($f === null ? 0 : $f);
+    $filas_cuadro[]   = array($row_ge[1], (int)$m, (int)$f);
 }
 ?>
 		<script type="text/javascript">
@@ -182,6 +192,48 @@ $(function () {
 		</script>
 
 <div id="container" style="min-width: 310px; max-width: 800px; height: 400px; margin: 0 auto"></div>
+
+<?php
+/* Cuadro inferior: mismos valores del gráfico por grupo etáreo y género */
+$tot_m = 0; $tot_f = 0;
+foreach ($filas_cuadro as $fc) { $tot_m += $fc[1]; $tot_f += $fc[2]; }
+$tot_general = $tot_m + $tot_f;
+?>
+<table class="tabla-piramide">
+    <tr>
+        <th width="35">N°</th>
+        <th>GRUPO ETÁREO</th>
+        <th width="95">MASCULINO</th>
+        <th width="95">FEMENINO</th>
+        <th width="95">TOTAL</th>
+        <th width="80">%</th>
+    </tr>
+<?php
+$n = 1;
+foreach ($filas_cuadro as $fc) {
+    $tot_fila = $fc[1] + $fc[2];
+?>
+    <tr>
+        <td><?php echo $n;?></td>
+        <td class="izq"><?php echo htmlspecialchars($fc[0]);?></td>
+        <td><?php echo number_format($fc[1], 0, ',', '.');?></td>
+        <td><?php echo number_format($fc[2], 0, ',', '.');?></td>
+        <td><?php echo number_format($tot_fila, 0, ',', '.');?></td>
+        <td><?php echo $tot_general > 0 ? number_format(($tot_fila*100)/$tot_general, 2, '.', '') . ' %' : '-';?></td>
+    </tr>
+<?php
+    $n++;
+}
+?>
+    <tr class="total">
+        <td></td>
+        <td class="izq">TOTAL</td>
+        <td><?php echo number_format($tot_m, 0, ',', '.');?></td>
+        <td><?php echo number_format($tot_f, 0, ',', '.');?></td>
+        <td><?php echo number_format($tot_general, 0, ',', '.');?></td>
+        <td><?php echo $tot_general > 0 ? '100 %' : '-';?></td>
+    </tr>
+</table>
 
 <script>
     window.addEventListener('load', function() {
