@@ -84,6 +84,49 @@ $perfil_ss     =  $_SESSION['perfil_ss'];
                                     </thead>
                                    <tbody>
                         <?php
+                        // Actualiza edad y grupo etáreo de los integrantes de las carpetas del usuario
+                        // en UNA sola sentencia (antes: un UPDATE por integrante en cada visita a la bandeja).
+                        // Solo escribe las filas cuyo valor cambió (cumpleaños). Misma regla de edad que el código anterior.
+                        $idusuario_upd = (int)$idusuario_ss;
+                        $edad_sql = "(YEAR('$fecha') - YEAR(n.fecha_nac) - (DATE_FORMAT(n.fecha_nac,'%m%d') > DATE_FORMAT('$fecha','%m%d')))";
+                        $grupo_sql = "CASE WHEN $edad_sql <= 4 THEN 1 ELSE LEAST($edad_sql DIV 5 + 1, 20) END";
+                        $sql_edad = " UPDATE integrante_cf i
+                                      INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = i.idcarpeta_familiar
+                                      INNER JOIN nombre n ON n.idnombre = i.idnombre
+                                      SET i.edad = $edad_sql, i.idgrupo_etareo_cf = $grupo_sql
+                                      WHERE c.idusuario = '$idusuario_upd' AND n.fecha_nac IS NOT NULL
+                                        AND (i.edad IS NULL OR i.edad <> $edad_sql OR i.idgrupo_etareo_cf <> $grupo_sql) ";
+                        mysqli_query($link, $sql_edad);
+                        // Conteos de la columna OBSERVACIONES para TODAS las carpetas del usuario en una sola consulta
+                        // (antes: 8 consultas por cada carpeta). COUNT(DISTINCT x) + MAX(x IS NULL) equivale al
+                        // número de filas de "GROUP BY x" del código anterior (el grupo NULL también contaba).
+                        $obs = array();
+                        $partes = array(
+                            'det' => "COUNT(DISTINCT x.idcat_determinante_salud) + IFNULL(MAX(x.idcat_determinante_salud IS NULL),0) FROM determinante_salud_cf x",
+                            'int' => "COUNT(x.idintegrante_cf) FROM integrante_cf x",
+                            'dat' => "COUNT(DISTINCT x.idintegrante_cf) + IFNULL(MAX(x.idintegrante_cf IS NULL),0) FROM integrante_datos_cf x",
+                            'dup' => "COUNT(x.idintegrante_datos_cf) FROM integrante_datos_cf x",
+                            'sub' => "COUNT(DISTINCT x.idintegrante_cf) + IFNULL(MAX(x.idintegrante_cf IS NULL),0) FROM integrante_subsector_salud x",
+                            'ben' => "COUNT(DISTINCT x.idintegrante_cf) + IFNULL(MAX(x.idintegrante_cf IS NULL),0) FROM integrante_beneficiario x",
+                            'tra' => "COUNT(DISTINCT x.idintegrante_cf) + IFNULL(MAX(x.idintegrante_cf IS NULL),0) FROM integrante_tradicional x",
+                            'def' => "COUNT(DISTINCT x.idintegrante_cf) + IFNULL(MAX(x.idintegrante_cf IS NULL),0) FROM integrante_defuncion x",
+                            'soc' => "COUNT(*) FROM socio_economica_cf x"
+                        );
+                        $sql_obs = array();
+                        foreach ($partes as $k => $p) {
+                            $sql_obs[] = " SELECT '$k' AS k, x.idcarpeta_familiar, $p
+                                           INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = x.idcarpeta_familiar
+                                           WHERE c.idusuario = '$idusuario_upd' GROUP BY x.idcarpeta_familiar ";
+                        }
+                        $result_obs = mysqli_query($link, implode(' UNION ALL ', $sql_obs));
+                        if ($result_obs) {
+                            while ($ro = mysqli_fetch_row($result_obs)) {
+                                $obs[$ro[0]][$ro[1]] = (int)$ro[2];
+                            }
+                        }
+                        function obs_n($obs, $k, $id) {
+                            return isset($obs[$k][$id]) ? $obs[$k][$id] : 0;
+                        }
                         $numero=1;
                         $sql =" SELECT carpeta_familiar.idcarpeta_familiar, carpeta_familiar.codigo, carpeta_familiar.familia, departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud, ";
                         $sql.=" tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia, carpeta_familiar.fecha_registro, carpeta_familiar.hora_registro, carpeta_familiar.estado, carpeta_familiar.idusuario ";
@@ -96,96 +139,6 @@ $perfil_ss     =  $_SESSION['perfil_ss'];
                         while ($field = mysqli_fetch_field($result)){
                         } do {
 
-                        $sql_n = " SELECT integrante_cf.idintegrante_cf, nombre.fecha_nac FROM integrante_cf, nombre WHERE integrante_cf.idnombre=nombre.idnombre ";
-                        $sql_n.= " AND integrante_cf.idcarpeta_familiar ='$row[0]' ";
-                        $result_n = mysqli_query($link,$sql_n);
-                        if ($row_n = mysqli_fetch_array($result_n)){
-                        mysqli_field_seek($result_n,0);
-                        while ($field_n = mysqli_fetch_field($result_n)){
-                        } do {
-
-$fecha_nacimiento = $row_n[1];
-    $dia=date("d");
-    $mes=date("m");
-    $ano=date("Y");    
-    $dianaz=date("d",strtotime($fecha_nacimiento));
-    $mesnaz=date("m",strtotime($fecha_nacimiento));
-    $anonaz=date("Y",strtotime($fecha_nacimiento));         
-    if (($mesnaz == $mes) && ($dianaz > $dia)) {
-    $ano=($ano-1); }      
-    if ($mesnaz > $mes) {
-    $ano=($ano-1);}       
-    $edad=($ano-$anonaz);  
-
-if ($edad <= 4) {
-    $idgrupo_etareo_cf = '1';
-    } else {
-    if ($edad <= 9) {
-    $idgrupo_etareo_cf = '2';
-    } else {
-    if ($edad <= 14) {
-        $idgrupo_etareo_cf = '3';
-    } else { 
-        if ($edad <= 19) {
-        $idgrupo_etareo_cf = '4';
-    } else { 
-        if ($edad <= 24) {
-            $idgrupo_etareo_cf = '5';
-        } else { 
-            if ($edad <= 29) {
-                $idgrupo_etareo_cf = '6';
-            } else { 
-                if ($edad <= 34) {
-                    $idgrupo_etareo_cf = '7';
-                } else { 
-                    if ($edad <= 39) {
-                        $idgrupo_etareo_cf = '8';
-                    } else { 
-                        if ($edad <= 44) {
-                            $idgrupo_etareo_cf = '9';
-                        } else { 
-                            if ($edad <= 49) {
-                                $idgrupo_etareo_cf = '10';
-                            } else { 
-                                if ($edad <= 54) {
-                                    $idgrupo_etareo_cf = '11';
-                                } else { 
-                                    if ($edad <= 59) {
-                                        $idgrupo_etareo_cf = '12';
-                                    } else { 
-                                        if ($edad <= 64) {
-                                            $idgrupo_etareo_cf = '13';
-                                        } else { 
-                                            if ($edad <= 69) {
-                                                $idgrupo_etareo_cf = '14';
-                                            } else { 
-                                                if ($edad <= 74) {
-                                                    $idgrupo_etareo_cf = '15';
-                                                } else { 
-                                                    if ($edad <= 79) {
-                                                        $idgrupo_etareo_cf = '16';
-                                                    } else { 
-                                                        if ($edad <= 84) {
-                                                            $idgrupo_etareo_cf = '17';
-                                                        } else { 
-                                                            if ($edad <= 89) {
-                                                                $idgrupo_etareo_cf = '18';
-                                                            } else { 
-                                                                if ($edad <= 94) {
-                                                                    $idgrupo_etareo_cf = '19';
-                                                                } else { 
-                                                                    if ($edad >= 95) {
-                                                                        $idgrupo_etareo_cf = '20';
-                                                                    } else { 
-    }}}}} }}}}} }}}}} }}}}}
-
-        $sql0 = " UPDATE integrante_cf SET idgrupo_etareo_cf ='$idgrupo_etareo_cf', edad ='$edad'  WHERE idintegrante_cf = '$row_n[0]'";
-        $result0 = mysqli_query($link,$sql0);
-
-                }
-                while ($row_n = mysqli_fetch_array($result_n));
-                } else {
-                }
 
                         ?>
                                         <tr>
@@ -222,92 +175,42 @@ if ($edad <= 4) {
                                         </td>
                                         <td>
                                         <?php                                         
-                                        $numero_d=0;
-                                        $sqld =" SELECT idcat_determinante_salud FROM determinante_salud_cf WHERE idcarpeta_familiar='$row[0]' GROUP BY idcat_determinante_salud ";
-                                        $resultd = mysqli_query($link,$sqld);
-                                        if ($rowd = mysqli_fetch_array($resultd)){
-                                        mysqli_field_seek($resultd,0);
-                                        while ($fieldd = mysqli_fetch_field($resultd)){
-                                        } do { 
-                                    
-                                            $numero_d=$numero_d+1;
-                                        }
-                                        while ($rowd = mysqli_fetch_array($resultd));
-                                        } else {
-                                        }
-                                    
-                                        if ($numero_d == '20') {    
-                                                   
-                                        } else {
+                                        $id_cf = $row[0];
+                                        $numero_d         = obs_n($obs, 'det', $id_cf);
+                                        $integrantes      = obs_n($obs, 'int', $id_cf);
+                                        $integrantes_datos= obs_n($obs, 'dat', $id_cf);
+                                        $datos_dup        = obs_n($obs, 'dup', $id_cf);
+                                        $integrantes_sub  = obs_n($obs, 'sub', $id_cf);
+                                        $integrante_ben   = obs_n($obs, 'ben', $id_cf);
+                                        $integrante_trad  = obs_n($obs, 'tra', $id_cf);
+                                        $integrante_def   = obs_n($obs, 'def', $id_cf);
+                                        $socioeconomia    = obs_n($obs, 'soc', $id_cf);
+
+                                        if ($numero_d != 20) {
                                             echo "<h6 class='text-danger'>- AJUSTAR DETERMINANTES DE LA SALUD </h6>";
                                         }
-
-                                        $sql_in = " SELECT count(idintegrante_cf) FROM integrante_cf WHERE idcarpeta_familiar = '$row[0]' ";
-                                        $result_in = mysqli_query($link,$sql_in);    
-                                        $row_in = mysqli_fetch_array($result_in);
-                                        $integrantes = $row_in[0];
-
-                                        $sql_1 = " SELECT idintegrante_cf FROM integrante_datos_cf WHERE idcarpeta_familiar = '$row[0]' GROUP BY idintegrante_cf ";
-                                        $result_1 = mysqli_query($link,$sql_1);  
-                                        $integrantes_datos = mysqli_num_rows($result_1);  
-                                        if ($integrantes == $integrantes_datos) {                                    
-                                            } else { 
-                                                echo "<h6 class='text-danger'>- AJUSTAR DATOS DE TODOS LOS INTEGRANTES </h6>";
-                                            }
-
-                                            $sql_dp = " SELECT count(idintegrante_datos_cf) FROM integrante_datos_cf WHERE idcarpeta_familiar = '$row[0]' ";
-                                            $result_dp = mysqli_query($link,$sql_dp);  
-                                            $datos_dup = mysqli_fetch_array($result_dp);  
-                                            if ($integrantes < $datos_dup[0]) {   
-                                                    echo "<h6 class='text-danger'>- AJUSTAR DUPLICIDAD DE DATOS DE LOS INTEGRANTES </h6>";
-                                                } else {                                                 
-                                                }
-                                    
-                                        $sql_2 = " SELECT idintegrante_cf FROM integrante_subsector_salud WHERE idcarpeta_familiar = '$row[0]' GROUP BY idintegrante_cf ";
-                                        $result_2 = mysqli_query($link,$sql_2);  
-                                        $integrantes_sub = mysqli_num_rows($result_2);  
-                                        if ($integrantes_sub >= $integrantes) {
-                                    
-                                            } else { 
-                                                echo "<h6 class='text-danger'>- AJUSTAR DATOS DE SUBSECTOR SALUD </h6>";
-                                            }
-                                   
-                                            $sql_3 = " SELECT idintegrante_cf FROM integrante_beneficiario WHERE idcarpeta_familiar = '$row[0]' GROUP BY idintegrante_cf ";
-                                            $result_3 = mysqli_query($link,$sql_3); 
-                                            $integrante_ben = mysqli_num_rows($result_3);   
-                                            if ($integrante_ben >= $integrantes) {
-                                        
-                                                } else { 
-                                                    echo "<h6 class='text-danger'>- AJUSTAR DATOS DE PROGRAMAS SOCIALES </h6>";
-                                                }
-                                            $sql_4 = " SELECT idintegrante_cf FROM integrante_tradicional WHERE idcarpeta_familiar = '$row[0]' GROUP BY idintegrante_cf ";
-                                            $result_4 = mysqli_query($link,$sql_4);   
-                                            $integrante_trad = mysqli_num_rows($result_4); 
-                                            if ($integrante_trad >= $integrantes) {
-                                        
-                                                } else { 
-                                                    echo "<h6 class='text-danger'>- AJUSTAR DATOS DE MEDICINA TRADICIONAL </h6>";
-                                                }
-                                    
-                                            $sql_5 = " SELECT idintegrante_cf FROM integrante_defuncion WHERE idcarpeta_familiar = '$row[0]' GROUP BY idintegrante_cf";
-                                            $result_5 = mysqli_query($link,$sql_5);   
-                                            $integrante_def = mysqli_num_rows($result_5); 
-                                            if ($integrante_def >= $integrantes) {
-                                        
-                                                } else { 
-                                                    echo "<h6 class='text-danger'>- AJUSTAR DATOS DE DEFUNCION DE INTEGRANTES </h6>";
-                                                }
-                                    
-
-                                                $sql_soc = " SELECT idsocio_economica FROM socio_economica_cf WHERE idcarpeta_familiar = '$row[0]' ";
-                                                $result_soc = mysqli_query($link,$sql_soc);   
-                                                $socioeconomia = mysqli_num_rows($result_soc); 
-                                                if ($socioeconomia == '10') {
-                                            
-                                                    } else { 
-                                                        echo "<h6 class='text-danger'>- AJUSTAR CARACTERÍSTICAS SOCIOECONÓMICAS </h6>";
-                                                    }
-                                     //----- INCORPORAR EN BANDEJA DE CARPETAS OPERATIVO END ----- //   
+                                        if ($integrantes != $integrantes_datos) {
+                                            echo "<h6 class='text-danger'>- AJUSTAR DATOS DE TODOS LOS INTEGRANTES </h6>";
+                                        }
+                                        if ($integrantes < $datos_dup) {
+                                            echo "<h6 class='text-danger'>- AJUSTAR DUPLICIDAD DE DATOS DE LOS INTEGRANTES </h6>";
+                                        }
+                                        if ($integrantes_sub < $integrantes) {
+                                            echo "<h6 class='text-danger'>- AJUSTAR DATOS DE SUBSECTOR SALUD </h6>";
+                                        }
+                                        if ($integrante_ben < $integrantes) {
+                                            echo "<h6 class='text-danger'>- AJUSTAR DATOS DE PROGRAMAS SOCIALES </h6>";
+                                        }
+                                        if ($integrante_trad < $integrantes) {
+                                            echo "<h6 class='text-danger'>- AJUSTAR DATOS DE MEDICINA TRADICIONAL </h6>";
+                                        }
+                                        if ($integrante_def < $integrantes) {
+                                            echo "<h6 class='text-danger'>- AJUSTAR DATOS DE DEFUNCION DE INTEGRANTES </h6>";
+                                        }
+                                        if ($socioeconomia != 10) {
+                                            echo "<h6 class='text-danger'>- AJUSTAR CARACTERÍSTICAS SOCIOECONÓMICAS </h6>";
+                                        }
+                                     //----- INCORPORAR EN BANDEJA DE CARPETAS OPERATIVO END ----- //
                                                                                 
                                         ?>
                                         </td>
