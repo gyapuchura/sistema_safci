@@ -2,46 +2,39 @@
 <?php include("../inc.config.php");?>
 <?php
 date_default_timezone_set('America/La_Paz');
-$fecha_ram	    = date("Ymd");
-$fecha 		    = date("Y-m-d");
-$gestion        = date("Y");
+$f_emision      = date("d/m/Y");
+$idmunicipio    = isset($_GET['idmunicipio']) ? (int)$_GET['idmunicipio'] : 0;
 
-$idmunicipio = isset($_GET['idmunicipio']) ? (int)$_GET['idmunicipio'] : 0;   //
-
-$sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio='$idmunicipio' ";
-$result_mun = mysqli_query($link,$sql_mun);
+/* Municipio */
+$sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio = $idmunicipio ";
+$result_mun = mysqli_query($link, $sql_mun);
 $row_mun = mysqli_fetch_array($result_mun);
-$municipio_cf = $row_mun[1];
-
-$fecha_r = explode('-',$fecha);
-$f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
-
-$sqlav = " SELECT count(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, carpeta_familiar  ";
-$sqlav.= " WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sqlav.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-$resultav = mysqli_query($link,$sqlav);
-$rowav = mysqli_fetch_array($resultav);
-
-$regulador = $rowav[0]/10;
-
+$municipio_cf = $row_mun ? mb_strtoupper($row_mun['municipio']) : '';
 
 /* Grupos etáreos (una sola vez) */
 $grupos = array();
-$result_ge = mysqli_query($link, " SELECT idgrupo_etareo_cf, grupo_etareo_cf FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ");
-while ($row_ge = mysqli_fetch_assoc($result_ge)) {
-    $grupos[] = $row_ge;
+$result = mysqli_query($link, " SELECT idgrupo_etareo_cf, grupo_etareo_cf FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ");
+while ($row = mysqli_fetch_assoc($result)) {
+    $grupos[] = $row;
 }
 
-/* UNA sola consulta agregada por grupo etáreo y género (antes: una consulta por cada
-   grupo y género). Mismos filtros que la versión anterior. */
-$sql_conteo = " SELECT integrante_cf.idgrupo_etareo_cf, SUM(nombre.idgenero = 2) AS masculino, SUM(nombre.idgenero = 1) AS femenino FROM integrante_morbilidad, integrante_cf, nombre, carpeta_familiar WHERE integrante_cf.idnombre=nombre.idnombre  ";
-$sql_conteo.= " AND integrante_morbilidad.idintegrante_cf=integrante_cf.idintegrante_cf AND integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql_conteo.= " AND integrante_cf.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-$sql_conteo.= " GROUP BY integrante_cf.idgrupo_etareo_cf ";
-$result_conteo = mysqli_query($link, $sql_conteo);
+/* UNA sola consulta agregada (por grupo etáreo y género).
+   Cuenta PERSONAS distintas (antes contaba registros: quien tenia varios registros del grupo se
+   contaba varias veces) y solo de carpetas CONSOLIDADAS, igual que los reportes de barras. */
+$sql = " SELECT i.idgrupo_etareo_cf,
+                COUNT(DISTINCT CASE WHEN n.idgenero = 2 THEN i.idintegrante_cf END) AS masculino,
+                COUNT(DISTINCT CASE WHEN n.idgenero = 1 THEN i.idintegrante_cf END) AS femenino
+         FROM carpeta_familiar c
+         INNER JOIN integrante_cf i ON i.idcarpeta_familiar = c.idcarpeta_familiar
+         INNER JOIN integrante_morbilidad x ON x.idintegrante_cf = i.idintegrante_cf
+         INNER JOIN nombre n ON n.idnombre = i.idnombre
+         WHERE c.idmunicipio = $idmunicipio AND c.estado = 'CONSOLIDADO' AND i.estado = 'CONSOLIDADO'
+         GROUP BY i.idgrupo_etareo_cf ";
+$result = mysqli_query($link, $sql);
+
 $conteos = array();
-while ($row_c = mysqli_fetch_assoc($result_conteo)) {
-    $conteos[$row_c['idgrupo_etareo_cf']] = $row_c;
+while ($row = mysqli_fetch_assoc($result)) {
+    $conteos[$row['idgrupo_etareo_cf']] = $row;
 }
 
 /* Arreglos para el gráfico */
@@ -54,8 +47,26 @@ foreach ($grupos as $g) {
     $data_masc[]  = -1 * (int)($c ? $c['masculino'] : 0);
     $data_fem[]   = (int)($c ? $c['femenino'] : 0);
 }
-?>
 
+/* Tabla por grupo etáreo: usa los mismos conteos del gráfico (no hace consultas nuevas) */
+$filas_tabla = array();
+$total_masc  = 0;
+$total_fem   = 0;
+$mayor_barra = 0;
+foreach ($grupos as $k => $g) {
+    $m = -1 * $data_masc[$k];
+    $f = $data_fem[$k];
+    $filas_tabla[] = array($g['grupo_etareo_cf'], $m, $f, $m + $f);
+    $total_masc += $m;
+    $total_fem  += $f;
+    $mayor_barra = max($mayor_barra, $m, $f);
+}
+$total_general = $total_masc + $total_fem;   // total de personas del grupo
+
+/* Regulador del eje: la decima parte del total (como antes), pero nunca menor que la barra mas larga
+   para que ninguna barra quede cortada */
+$regulador = max($total_general / 10, ceil($mayor_barra * 1.05));
+?>
 <!DOCTYPE HTML>
 <html>
 	<head>
@@ -74,7 +85,7 @@ $(function () {
             type: 'bar'
         },
         title: {
-            text: 'PIRÁMIDE MORBILIDAD - MUNICIPIO DE <?php echo mb_strtoupper($municipio_cf);?>'
+            text: <?php echo json_encode('PIRÁMIDE MORBILIDAD - MUNICIPIO DE ' . $municipio_cf, JSON_UNESCAPED_UNICODE); ?>
         },
         subtitle: {
             text: 'Fuente: Sistema Medi-Safci al <?php echo $f_emision;?>'
@@ -176,6 +187,53 @@ $(function () {
 </div>
 
 <div id="container" style="min-width: 410px; max-width: 800px; height: 600px; margin: 0 auto"></div>
+
+<style>
+.tabla-etareo { border-collapse: collapse; margin: 25px auto 30px auto; font-family: Arial, Helvetica, sans-serif; font-size: 12px; min-width: 500px; }
+.tabla-etareo caption { font-weight: bold; font-size: 13px; padding: 6px; }
+.tabla-etareo th, .tabla-etareo td { border: 1px solid #cccccc; padding: 5px 12px; }
+.tabla-etareo thead th { background: #434348; color: #ffffff; text-align: center; }
+.tabla-etareo thead th.masc { background: #7cb5ec; color: #ffffff; }
+.tabla-etareo thead th.fem { background: #f15c80; color: #ffffff; }
+.tabla-etareo td.num { text-align: right; white-space: nowrap; }
+.tabla-etareo td.n { text-align: center; }
+.tabla-etareo td.tot { font-weight: bold; }
+.tabla-etareo tbody tr:nth-child(even) { background: #f7f7f7; }
+.tabla-etareo tfoot td { background: #e6e6e6; font-weight: bold; }
+</style>
+<table class="tabla-etareo">
+    <caption><?php echo htmlspecialchars('INTEGRANTES CON MORBILIDAD POR GRUPO ETÁREO Y GÉNERO - MUNICIPIO: ' . $municipio_cf); ?></caption>
+    <thead>
+        <tr>
+            <th>N°</th>
+            <th>GRUPO ETÁREO</th>
+            <th class="masc">MASCULINO</th>
+            <th class="fem">FEMENINO</th>
+            <th>TOTAL</th>
+        </tr>
+    </thead>
+    <tbody>
+<?php foreach ($filas_tabla as $k => $f) { ?>
+        <tr>
+            <td class="n"><?php echo $k + 1; ?></td>
+            <td><?php echo htmlspecialchars($f[0]); ?></td>
+            <td class="num"><?php echo number_format($f[1], 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($f[2], 0, ',', '.'); ?></td>
+            <td class="num tot"><?php echo number_format($f[3], 0, ',', '.'); ?></td>
+        </tr>
+<?php } ?>
+    </tbody>
+    <tfoot>
+        <tr>
+            <td></td>
+            <td>TOTAL INTEGRANTES CON MORBILIDAD</td>
+            <td class="num"><?php echo number_format($total_masc, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_fem, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_general, 0, ',', '.'); ?></td>
+        </tr>
+    </tfoot>
+</table>
+<p>&nbsp;</p>
 
 <script>
     // Evitamos que el usuario baje por la página mientras carga
