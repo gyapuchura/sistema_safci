@@ -5,6 +5,26 @@ date_default_timezone_set('America/La_Paz');
 $fecha_ram	    = date("Ymd");
 $fecha 		    = date("Y-m-d");
 $gestion        = date("Y");
+
+/* UNA consulta agrupada por sospecha (antes: total + lista + 1 SUM por sospecha, y todo
+   repetido para la tabla: ~120 consultas que recorrían la tabla de registros).
+   Mismos filtros que antes: cifra != 0, registro_enfermedad.gestion y notificación CONSOLIDADA.
+   STRAIGHT_JOIN: parte de las notificaciones (tabla chica) y lee los registros por su índice. */
+$sql_re = " SELECT STRAIGHT_JOIN r.idsospecha_diag, s.sospecha_diag, SUM(r.cifra) AS casos
+            FROM notificacion_ep n
+            INNER JOIN registro_enfermedad r ON r.idnotificacion_ep = n.idnotificacion_ep
+            INNER JOIN sospecha_diag s ON s.idsospecha_diag = r.idsospecha_diag
+            WHERE n.estado = 'CONSOLIDADO' AND r.cifra != '0' AND r.gestion = '$gestion'
+            GROUP BY r.idsospecha_diag, s.sospecha_diag
+            ORDER BY r.idsospecha_diag ";
+$result_re = mysqli_query($link, $sql_re);
+$sospechas_re = array();
+$total = null;
+while ($r = mysqli_fetch_assoc($result_re)) {
+    $sospechas_re[] = $r;
+    $total = ($total === null ? 0 : $total) + $r['casos'];
+}
+$total_ta = $total;
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -49,64 +69,13 @@ $(function () {
             name: 'Porcentaje',
             data: [
                 <?php
-                    $sql0 = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-                    $sql0.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-                    $sql0.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND  ";
-                    $sql0.= " registro_enfermedad.cifra !='0' AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT registro_enfermedad.idsospecha_diag FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-                    $sql.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-                    $sql.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag ";
-                    $sql.= " AND notificacion_ep.estado='CONSOLIDADO' AND  registro_enfermedad.cifra !='0' ";
-                    $sql.= " AND registro_enfermedad.gestion='$gestion' GROUP BY registro_enfermedad.idsospecha_diag ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t    = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag ='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t    = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-                    $sql_c.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-                    $sql_c.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag ";
-                    $sql_c.= " AND registro_enfermedad.cifra !='0' AND registro_enfermedad.idsospecha_diag='$row[0]'  ";
-                    $sql_c.= " AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
+                    $partes = array();
+                    foreach ($sospechas_re as $r) {
+                        $porcentaje = number_format(($r['casos']*100)/$total, 2, '.', '');
+                        $partes[] = "['" . $r['sospecha_diag'] . "', " . $porcentaje . "]";
                     }
-                    ?>
+                    echo implode(',', $partes);
+                ?>
 
                     ]
         }]
@@ -133,44 +102,12 @@ $(function () {
     </tr>
 
 <?php
-
-$sql_ta = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-$sql_ta.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-$sql_ta.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag AND  ";
-$sql_ta.= " registro_enfermedad.cifra !='0' AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' ";
-$result_ta = mysqli_query($link,$sql_ta);
-$row_ta = mysqli_fetch_array($result_ta);
-$total_ta = $row_ta[0];
-
 $numeroa = 1;
-$sqla = " SELECT registro_enfermedad.idsospecha_diag FROM registro_enfermedad, notificacion_ep, sospecha_diag   ";
-$sqla.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND ";
-$sqla.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag ";
-$sqla.= " AND notificacion_ep.estado='CONSOLIDADO' AND  registro_enfermedad.cifra !='0' ";
-$sqla.= " AND registro_enfermedad.gestion='$gestion' GROUP BY registro_enfermedad.idsospecha_diag ";
-$resulta = mysqli_query($link,$sqla);
- if ($rowa = mysqli_fetch_array($resulta)){
-mysqli_field_seek($resulta,0);
-while ($fielda = mysqli_fetch_field($resulta)){
-} do {
-
-$sql_ta = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag ='$rowa[0]' ";
-$result_ta = mysqli_query($link,$sql_ta);
-$row_ta = mysqli_fetch_array($result_ta);
-
-$sql_ca = " SELECT SUM(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep, sospecha_diag  ";
-$sql_ca.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND  ";
-$sql_ca.= " registro_enfermedad.idsospecha_diag=sospecha_diag.idsospecha_diag ";
-$sql_ca.= " AND registro_enfermedad.cifra !='0' AND registro_enfermedad.idsospecha_diag='$rowa[0]'  ";
-$sql_ca.= " AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.estado='CONSOLIDADO' ";
-$result_ca = mysqli_query($link,$sql_ca);
-$row_ca = mysqli_fetch_array($result_ca);
-$conteoa = $row_ca[0];
-
-$p_conteoa   = ($conteoa*100)/$total_ta;
-
-$porcentajea = number_format($p_conteoa, 2, '.', '');
-
+foreach ($sospechas_re as $r) {
+    $conteoa = $r['casos'];
+    $porcentajea = number_format(($conteoa*100)/$total_ta, 2, '.', '');
+    $rowa = array($r['idsospecha_diag']);
+    $row_ta = array($r['idsospecha_diag'], $r['sospecha_diag']);
 ?>
         <tr>
           <td width="22" bgcolor="#FFFFFF" class="Estilo8 Estilo1 Estilo2"><?php echo $numeroa;?></td>
@@ -185,11 +122,6 @@ $porcentajea = number_format($p_conteoa, 2, '.', '');
         </tr>   
         <?php
         $numeroa=$numeroa+1;
-} while ($rowa = mysqli_fetch_array($resulta));
-} else {
-/*
-Si no se encontraron resultados
-*/
 }
 ?>
         <tr>

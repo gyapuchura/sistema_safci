@@ -9,11 +9,40 @@ $gestion        = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
-$idred_salud = $_GET['idred_salud'];
+$idred_salud = isset($_GET['idred_salud']) ? (int)$_GET['idred_salud'] : 0;
 
 $sql_red = " SELECT idred_salud, red_salud FROM red_salud WHERE idred_salud='$idred_salud' ";
 $result_red = mysqli_query($link,$sql_red);
 $row_red = mysqli_fetch_array($result_red);
+
+/* UNA sola consulta agrupada por tipo de animal.
+   La versión anterior no unía tenencia_animales_cf con la carpeta (producto cartesiano:
+   horas por consulta en producción) y por eso mostraba la distribución NACIONAL en todas las redes.
+   Solo se suman valores enteros entre 0 y $max_animales: la tabla tiene registros erróneos
+   (negativos, 400000, 11111111111111111111...) que deformaban el gráfico. */
+$max_animales = 100;
+$sql_ta = " SELECT t.idtenencia_animales, ta.tenencia_animales,
+                   SUM(CASE WHEN t.valor REGEXP '^[0-9]+$' AND CAST(t.valor AS UNSIGNED) <= $max_animales
+                            THEN CAST(t.valor AS UNSIGNED) ELSE 0 END) AS total
+            FROM ubicacion_cf u
+            INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = u.idcarpeta_familiar
+            INNER JOIN tenencia_animales_cf t ON t.idcarpeta_familiar = c.idcarpeta_familiar
+            INNER JOIN tenencia_animales ta ON ta.idtenencia_animales = t.idtenencia_animales
+            WHERE u.idred_salud = $idred_salud AND u.ubicacion_actual = 'SI' AND c.estado = 'CONSOLIDADO'
+            GROUP BY t.idtenencia_animales, ta.tenencia_animales
+            ORDER BY t.idtenencia_animales ";
+$result_ta = mysqli_query($link, $sql_ta);
+$tenencia = array();
+$total = 0;
+while ($r = mysqli_fetch_assoc($result_ta)) {
+    $tenencia[] = $r;
+    $total += (float)$r['total'];
+}
+$datos_pie = array();
+foreach ($tenencia as $r) {
+    $p = $total > 0 ? ((float)$r['total'] * 100) / $total : 0;
+    $datos_pie[] = array($r['tenencia_animales'], (float)number_format($p, 2, '.', ''));
+}
 
 ?>
 <!DOCTYPE HTML>
@@ -61,62 +90,7 @@ $(function () {
         series: [{
             type: 'pie',
             name: '% animales domésticos',
-            data: [
-                <?php
-                    $sql0 = " SELECT sum(tenencia_animales_cf.valor) FROM tenencia_animales_cf, carpeta_familiar, ubicacion_cf  ";
-                    $sql0.= " WHERE ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql0.= " AND ubicacion_cf.ubicacion_actual='SI' AND ubicacion_cf.idred_salud='$idred_salud'  ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT tenencia_animales_cf.idtenencia_animales FROM tenencia_animales_cf, carpeta_familiar, ubicacion_cf  ";
-                    $sql.= " WHERE ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql.= " AND ubicacion_cf.ubicacion_actual='SI' AND ubicacion_cf.idred_salud='$idred_salud' GROUP BY tenencia_animales_cf.idtenencia_animales ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT idtenencia_animales, tenencia_animales FROM tenencia_animales WHERE idtenencia_animales='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT sum(tenencia_animales_cf.valor) FROM tenencia_animales_cf, carpeta_familiar, ubicacion_cf ";
-                    $sql_c.= " WHERE ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql_c.= " AND ubicacion_cf.ubicacion_actual='SI' AND ubicacion_cf.idred_salud='$idred_salud' AND tenencia_animales_cf.idtenencia_animales='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
-            ]
+            data: <?php echo json_encode($datos_pie, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE); ?>
         }]
     });
 });

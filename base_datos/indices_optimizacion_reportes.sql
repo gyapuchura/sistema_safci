@@ -144,7 +144,23 @@ SET @sql := IF(@existe = 0,
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- -------------------------------------------------------------------------------------
--- Verificación: debe listar los 8 índices
+-- 9) registro_enfermedad (idnotificacion_ep, idsospecha_diag, gestion, cifra)
+--    Vigilancia epidemiológica (marco_ep_municipal, marco_ep_*_sala, marco_ep_establecimiento,
+--    notificaciones_ep_semana, reporte_enfermedad_nacional y similares): suma las cifras de
+--    una sospecha en las notificaciones de un municipio/departamento/establecimiento sin leer
+--    la fila completa del registro. Municipio más grande: de 2,7 s a 0,1 s por consulta.
+--    Tabla grande (~6 millones de filas en local, más en producción): en local tardó ~16 s.
+-- -------------------------------------------------------------------------------------
+SET @existe := (SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = DATABASE() AND table_name = 'registro_enfermedad'
+                  AND index_name = 'idx_re_notif_sosp_gest_cifra');
+SET @sql := IF(@existe = 0,
+    'ALTER TABLE registro_enfermedad ADD INDEX idx_re_notif_sosp_gest_cifra (idnotificacion_ep, idsospecha_diag, gestion, cifra)',
+    'SELECT ''idx_re_notif_sosp_gest_cifra ya existe: se omite'' AS mensaje');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- -------------------------------------------------------------------------------------
+-- Verificación: debe listar los 9 índices
 -- -------------------------------------------------------------------------------------
 SELECT table_name AS tabla, index_name AS indice,
        GROUP_CONCAT(column_name ORDER BY seq_in_index) AS columnas
@@ -152,7 +168,8 @@ FROM information_schema.statistics
 WHERE table_schema = DATABASE()
   AND index_name IN ('idx_icf_carpeta_estado', 'idx_cf_mun_estado_usuario', 'idx_cf_area_estado',
                      'idx_cf_est_estado', 'idx_icf_carpeta_nom_edad', 'idx_nom_id_genero',
-                     'idx_dscf_det_cat_item', 'idx_dscf_carpeta_det_cat_item')
+                     'idx_dscf_det_cat_item', 'idx_dscf_carpeta_det_cat_item',
+                     'idx_re_notif_sosp_gest_cifra')
 GROUP BY table_name, index_name
 ORDER BY table_name, index_name;
 
@@ -167,3 +184,4 @@ ORDER BY table_name, index_name;
 -- ALTER TABLE nombre           DROP INDEX idx_nom_id_genero;
 -- ALTER TABLE determinante_salud_cf DROP INDEX idx_dscf_det_cat_item;
 -- ALTER TABLE determinante_salud_cf DROP INDEX idx_dscf_carpeta_det_cat_item;
+-- ALTER TABLE registro_enfermedad   DROP INDEX idx_re_notif_sosp_gest_cifra;

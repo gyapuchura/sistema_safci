@@ -14,7 +14,7 @@ if ($semana == '01') {
     $semana_ep = $semana-1;
 }
 
-$idsospecha_diag = $_GET['idsospecha_diag'];
+$idsospecha_diag = isset($_GET['idsospecha_diag']) ? (int)$_GET['idsospecha_diag'] : 0;
 
 $sql_sos = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag='$idsospecha_diag' ";
 $result_sos = mysqli_query($link,$sql_sos);
@@ -61,7 +61,9 @@ $zoom_c     = "5.8";
 	        </tr>
             <?php
     $numero=1; 
-    $sql2 = " SELECT notificacion_ep.idnotificacion_ep, notificacion_ep.codigo, departamento.departamento, red_salud.red_salud, ";
+    /* STRAIGHT_JOIN: parte de las notificaciones de la semana (orden del FROM); antes MySQL partía de
+       todos los registros de la sospecha (cientos de miles) y tardaba varios segundos. */
+    $sql2 = " SELECT STRAIGHT_JOIN notificacion_ep.idnotificacion_ep, notificacion_ep.codigo, departamento.departamento, red_salud.red_salud, ";
     $sql2.= " municipios.municipio, establecimiento_salud.establecimiento_salud, notificacion_ep.semana_ep,  ";
     $sql2.= " notificacion_ep.fecha_registro, notificacion_ep.hora_registro, nombre.nombre, nombre.paterno, nombre.materno, usuarios.perfil ";
     $sql2.= " FROM notificacion_ep, registro_enfermedad, departamento, red_salud, municipios, establecimiento_salud, usuarios, nombre ";
@@ -70,10 +72,19 @@ $zoom_c     = "5.8";
     $sql2.= " AND notificacion_ep.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND notificacion_ep.idusuario=usuarios.idusuario AND registro_enfermedad.cifra !='0' ";
     $sql2.= " AND usuarios.idnombre=nombre.idnombre AND notificacion_ep.semana_ep='$semana_ep' AND registro_enfermedad.idsospecha_diag='$idsospecha_diag' GROUP BY notificacion_ep.idnotificacion_ep DESC ";
     $result2 = mysqli_query($link,$sql2);
-    if ($row2 = mysqli_fetch_array($result2)){
-    mysqli_field_seek($result2,0);           
-    while ($field2 = mysqli_fetch_field($result2)){
-    } do {
+    $filas_notif = array();
+    while ($row2 = mysqli_fetch_array($result2)) { $filas_notif[] = $row2; }
+
+    /* Casos por notificación en UNA consulta (antes 1 por fila), mismos filtros que antes */
+    $casos_notif = array();
+    if (count($filas_notif) > 0) {
+        $ids_n = array();
+        foreach ($filas_notif as $row2) { $ids_n[] = (int)$row2[0]; }
+        $sql_ca = " SELECT idnotificacion_ep, sum(cifra) FROM registro_enfermedad WHERE idsospecha_diag = '$idsospecha_diag' AND idnotificacion_ep IN (" . implode(',', $ids_n) . ") GROUP BY idnotificacion_ep ";
+        $result_ca = mysqli_query($link,$sql_ca);
+        while ($row_ca = mysqli_fetch_row($result_ca)) { $casos_notif[$row_ca[0]] = $row_ca[1]; }
+    }
+    foreach ($filas_notif as $row2) {
     ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero;?></td>
@@ -82,10 +93,7 @@ $zoom_c     = "5.8";
               </td>
               <td style="font-size: 12px; font-family: Arial; text-align: center;">
             <?php 
-                    $sql_ca = " SELECT sum(cifra) FROM registro_enfermedad WHERE idsospecha_diag = '$idsospecha_diag' AND idnotificacion_ep='$row2[0]' ";
-                    $result_ca = mysqli_query($link,$sql_ca);    
-                    $row_ca = mysqli_fetch_array($result_ca);
-                    $casos = $row_ca[0];
+                    $casos = isset($casos_notif[$row2[0]]) ? $casos_notif[$row2[0]] : null;
                     echo $casos;
               ?></td>
               <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $row2[2];?></td>
@@ -103,10 +111,7 @@ $zoom_c     = "5.8";
 	        </tr>
             <?php
         $numero=$numero+1;
-        }
-        while ($row2 = mysqli_fetch_array($result2));
-        } else {
-        }
+    }
         ?>
 	      </tbody>
     </table>
@@ -130,35 +135,34 @@ $zoom_c     = "5.8";
         }).addTo(map);
 
         <?php 
-        $sql2 = " SELECT notificacion_ep.idestablecimiento_salud, establecimiento_salud.establecimiento_salud, establecimiento_salud.latitud, establecimiento_salud.longitud, municipios.municipio ";
-        $sql2.= " FROM registro_enfermedad, notificacion_ep, establecimiento_salud, municipios WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep ";
+        $sql2 = " SELECT STRAIGHT_JOIN notificacion_ep.idestablecimiento_salud, establecimiento_salud.establecimiento_salud, establecimiento_salud.latitud, establecimiento_salud.longitud, municipios.municipio ";
+        $sql2.= " FROM notificacion_ep, registro_enfermedad, establecimiento_salud, municipios WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep ";
         $sql2.= " AND notificacion_ep.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND notificacion_ep.idmunicipio=municipios.idmunicipio AND notificacion_ep.gestion='$gestion' ";
         $sql2.= " AND registro_enfermedad.gestion = '$gestion' AND establecimiento_salud.latitud != '' AND establecimiento_salud.longitud !='' AND registro_enfermedad.cifra !='0' AND notificacion_ep.estado='CONSOLIDADO' ";
         $sql2.= " AND registro_enfermedad.idsospecha_diag='$idsospecha_diag' AND notificacion_ep.semana_ep='$semana_ep' GROUP BY notificacion_ep.idestablecimiento_salud  ";
         $result2 = mysqli_query($link,$sql2);
-        $total2 = mysqli_num_rows($result2);
-        if ($row2 = mysqli_fetch_array($result2)){
-        mysqli_field_seek($result2,0);
-        while ($field2 = mysqli_fetch_field($result2)){
-        } do {
+        $filas_estab = array();
+        while ($row2 = mysqli_fetch_array($result2)) { $filas_estab[] = $row2; }
 
-                $sql_ca = " SELECT sum(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-                $sql_ca.= " AND registro_enfermedad.idsospecha_diag = '$idsospecha_diag' AND notificacion_ep.idestablecimiento_salud='$row2[0]' AND notificacion_ep.gestion='$gestion' AND notificacion_ep.semana_ep='$semana_ep' ";
-                $result_ca = mysqli_query($link,$sql_ca);    
-                $row_ca = mysqli_fetch_array($result_ca);
-                $casos = $row_ca[0];
+        /* Casos por establecimiento en UNA consulta (antes 1 por marcador), mismos filtros que antes */
+        $casos_estab = array();
+        if (count($filas_estab) > 0) {
+            $ids_e = array();
+            foreach ($filas_estab as $row2) { $ids_e[] = (int)$row2[0]; }
+            $sql_ca = " SELECT STRAIGHT_JOIN notificacion_ep.idestablecimiento_salud, sum(registro_enfermedad.cifra) FROM notificacion_ep, registro_enfermedad WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
+            $sql_ca.= " AND registro_enfermedad.idsospecha_diag = '$idsospecha_diag' AND notificacion_ep.idestablecimiento_salud IN (" . implode(',', $ids_e) . ") AND notificacion_ep.gestion='$gestion' AND notificacion_ep.semana_ep='$semana_ep' ";
+            $sql_ca.= " GROUP BY notificacion_ep.idestablecimiento_salud ";
+            $result_ca = mysqli_query($link,$sql_ca);
+            while ($row_ca = mysqli_fetch_row($result_ca)) { $casos_estab[$row_ca[0]] = $row_ca[1]; }
+        }
+        foreach ($filas_estab as $row2) {
+                $casos = isset($casos_estab[$row2[0]]) ? $casos_estab[$row2[0]] : null;
 
             ?>
 
                 L.marker([<?php echo $row2[2];?>,<?php echo $row2[3];?>], {icon: Icono_ep }).addTo(map).bindPopup("<?php echo '<p>Establecimiento:'.$row2[1].'</p><p>Municipio:'.$row2[4].'</p><p>Casos: '.$casos.'</p><p><a href=../implementacion_safci/marco_ep_establecimiento_sala_mapa.php?idsospecha_diag_estab='.$idsospecha_diag.'&idestablecimiento_salud='.$row2[0].'  onClick=window.open(this.href, this.target, width=1000,height=650,scrollbars=YES,top=50,left=300); return false;>VIGILANCIA DEL ESTABLECIMIENTO</a></p>';?>")
 
                 <?php 
-        } while ($row2 = mysqli_fetch_array($result2));
-        } else {
-        echo "";
-        /*
-        Si no se encontraron resultados
-        */
         }
         ?>
 </script>

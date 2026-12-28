@@ -18,6 +18,15 @@ $sql.= " LEFT JOIN carpeta_familiar cf ON cf.idmunicipio=m.idmunicipio ";
 $sql.= " GROUP BY m.idmunicipio, m.cod_municipio, m.municipio, d.departamento, d.cod_dep ";
 $result = mysqli_query($link, $sql);
 
+// Integrantes carpetizados por municipio (integrantes consolidados de carpetas consolidadas,
+// mismo criterio que la pirámide poblacional). Consulta aparte para no inflar el conteo de carpetas.
+$integrantes = array();
+$sql_i = " SELECT c.idmunicipio, COUNT(i.idintegrante_cf) AS n FROM carpeta_familiar c ";
+$sql_i.= " JOIN integrante_cf i ON i.idcarpeta_familiar=c.idcarpeta_familiar ";
+$sql_i.= " WHERE c.estado='CONSOLIDADO' AND i.estado='CONSOLIDADO' GROUP BY c.idmunicipio ";
+$result_i = mysqli_query($link, $sql_i);
+while ($r = mysqli_fetch_row($result_i)) { $integrantes[(int)$r[0]] = (int)$r[1]; }
+
 $datos = array();
 $departamentos = array();
 $tot_cons = 0; $tot_proc = 0; $mun_con_cf = 0;
@@ -32,6 +41,7 @@ while ($row = mysqli_fetch_assoc($result)) {
         'dep'  => $row['departamento'],
         'cdep' => (int)$row['cod_dep'],
         'cons' => $cons,
+        'int'  => isset($integrantes[(int)$row['idmunicipio']]) ? $integrantes[(int)$row['idmunicipio']] : 0,
         'proc' => $proc,
         'eess' => (int)$row['eess']
     );
@@ -207,6 +217,7 @@ var capa = L.geoJson(municipios_simple, {
     if (d) {
       html += '<br>' + d.dep +
         '<br>Carpetas consolidadas: <b>' + fmt(d.cons) + '</b>' +
+        '<br>Integrantes carpetizados: <b>' + fmt(d.int) + '</b>' +
         '<br>Carpetas en proceso: ' + fmt(d.proc) +
         '<br>Establecimientos con carpetas: ' + d.eess;
       if (d.cons > 0) {

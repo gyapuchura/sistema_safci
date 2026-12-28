@@ -8,11 +8,36 @@ $gestion        = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
-$idred_salud = $_GET['idred_salud'];
+$idred_salud = isset($_GET['idred_salud']) ? (int)$_GET['idred_salud'] : 0;
 
 $sql_mun = " SELECT idred_salud, red_salud FROM red_salud WHERE idred_salud='$idred_salud' ";
 $result_mun = mysqli_query($link,$sql_mun);
 $row_mun = mysqli_fetch_array($result_mun);
+
+/* UNA sola consulta agrupada por tipo de estructura familiar; el total es la suma de los tipos.
+   La versión anterior calculaba el total sin unir ubicacion_cf con la carpeta (producto cartesiano:
+   miles de millones de filas, ~17 min por consulta en producción). */
+$sql_ef = " SELECT e.idestructura_familiar, ef.estructura_familiar, COUNT(e.idestructura_familiar_cf) AS total
+            FROM ubicacion_cf u
+            INNER JOIN carpeta_familiar c ON c.idcarpeta_familiar = u.idcarpeta_familiar
+            INNER JOIN estructura_familiar_cf e ON e.idcarpeta_familiar = c.idcarpeta_familiar
+            INNER JOIN estructura_familiar ef ON ef.idestructura_familiar = e.idestructura_familiar
+            WHERE u.idred_salud = $idred_salud AND u.ubicacion_actual = 'SI' AND c.estado = 'CONSOLIDADO'
+              AND e.vigente = 'SI'
+            GROUP BY e.idestructura_familiar, ef.estructura_familiar
+            ORDER BY e.idestructura_familiar ";
+$result_ef = mysqli_query($link, $sql_ef);
+$estructuras = array();
+$total = 0;
+while ($r = mysqli_fetch_assoc($result_ef)) {
+    $estructuras[] = $r;
+    $total += (int)$r['total'];
+}
+$datos_pie = array();
+foreach ($estructuras as $r) {
+    $p = $total > 0 ? ((int)$r['total'] * 100) / $total : 0;
+    $datos_pie[] = array($r['estructura_familiar'], (float)number_format($p, 2, '.', ''));
+}
 
 ?>
 <!DOCTYPE HTML>
@@ -60,63 +85,7 @@ $(function () {
         series: [{
             type: 'pie',
             name: '% DE FAMILIAS',
-            data: [
-                <?php
-                    $sql0 = " SELECT count(estructura_familiar_cf.idestructura_familiar_cf) FROM estructura_familiar_cf, carpeta_familiar, ubicacion_cf ";
-                    $sql0.= " WHERE estructura_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql0.= " AND ubicacion_cf.ubicacion_actual='SI' AND ubicacion_cf.idred_salud='$idred_salud' AND estructura_familiar_cf.vigente='SI' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT idestructura_familiar FROM estructura_familiar_cf WHERE vigente='SI' GROUP BY idestructura_familiar ";
-                    $sql = " SELECT estructura_familiar_cf.idestructura_familiar FROM estructura_familiar_cf, carpeta_familiar, ubicacion_cf ";
-                    $sql.= " WHERE estructura_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-                    $sql.= " AND ubicacion_cf.ubicacion_actual='SI' AND ubicacion_cf.idred_salud='$idred_salud' AND estructura_familiar_cf.vigente='SI' GROUP BY estructura_familiar_cf.idestructura_familiar ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT idestructura_familiar, estructura_familiar FROM estructura_familiar WHERE idestructura_familiar='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT count(estructura_familiar_cf.idestructura_familiar_cf) FROM estructura_familiar_cf, carpeta_familiar, ubicacion_cf ";
-                    $sql_c.= " WHERE estructura_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.ubicacion_actual='SI' ";
-                    $sql_c.= " AND ubicacion_cf.idred_salud='$idred_salud' AND estructura_familiar_cf.vigente='SI' AND estructura_familiar_cf.idestructura_familiar='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
-            ]
+            data: <?php echo json_encode($datos_pie, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE); ?>
         }]
     });
 });

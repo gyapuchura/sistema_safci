@@ -6,8 +6,8 @@ $fecha_ram	= date("Ymd");
 $fecha 		= date("Y-m-d");
 $gestion    = date("Y");
 
-$idsospecha_diag_estab = $_GET['idsospecha_diag_estab'];
-$idestablecimiento_salud = $_GET['idestablecimiento_salud'];
+$idsospecha_diag_estab   = isset($_GET['idsospecha_diag_estab'])   ? (int)$_GET['idsospecha_diag_estab']   : 0;
+$idestablecimiento_salud = isset($_GET['idestablecimiento_salud']) ? (int)$_GET['idestablecimiento_salud'] : 0;
 
 $sql_sos = " SELECT idsospecha_diag, sospecha_diag FROM sospecha_diag WHERE idsospecha_diag='$idsospecha_diag_estab' ";
 $result_sos = mysqli_query($link,$sql_sos);
@@ -18,6 +18,53 @@ $sql_e = " SELECT idestablecimiento_salud, establecimiento_salud FROM establecim
 $result_e = mysqli_query($link,$sql_e);
 $row_e = mysqli_fetch_array($result_e);
 
+/* ---------------------------------------------------------------------------
+   Antes: la lista de semanas se consultaba 2 veces, más 1 consulta SUM por semana y
+   1 COUNT de recuperados por semana. Ahora: 2 consultas con los MISMOS filtros.
+   --------------------------------------------------------------------------- */
+
+/* Semanas y casos por semana en un solo recorrido:
+   - f_n : la semana tiene notificaciones de la gestión (n.gestion)  -> eje X
+   - s_r : suma de cifras con registro_enfermedad.gestion = gestión  -> casos */
+$sql_ep = " SELECT n.semana_ep,
+                   MAX(n.gestion = '$gestion') AS f_n,
+                   SUM(CASE WHEN r.gestion = '$gestion' THEN r.cifra END) AS s_r
+            FROM notificacion_ep n
+            INNER JOIN registro_enfermedad r ON r.idnotificacion_ep = n.idnotificacion_ep
+            WHERE n.idestablecimiento_salud = $idestablecimiento_salud AND r.idsospecha_diag = $idsospecha_diag_estab
+              AND n.estado = 'CONSOLIDADO' AND (n.gestion = '$gestion' OR r.gestion = '$gestion')
+            GROUP BY n.semana_ep
+            ORDER BY n.semana_ep ";
+$result_ep = mysqli_query($link, $sql_ep);
+$semanas = array();
+$casos_semana = array();
+while ($e = mysqli_fetch_assoc($result_ep)) {
+    if ($e['f_n'] == 1) {
+        $semanas[] = $e['semana_ep'];
+        $casos_semana[$e['semana_ep']] = $e['s_r'];   // null -> vacío, como antes
+    }
+}
+
+/* Recuperados por semana (antes 1 consulta por semana; la serie usa las mismas semanas del eje X) */
+$sql8 = " SELECT seguimiento_ep.idsemana_ep, count(seguimiento_ep.idseguimiento_ep) FROM seguimiento_ep, notificacion_ep ";
+$sql8.= " WHERE seguimiento_ep.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND seguimiento_ep.idestado_paciente='2' AND notificacion_ep.gestion='$gestion' ";
+$sql8.= " AND seguimiento_ep.idsospecha_diag='$idsospecha_diag_estab' AND notificacion_ep.idestablecimiento_salud='$idestablecimiento_salud' GROUP BY seguimiento_ep.idsemana_ep ";
+$result8 = mysqli_query($link,$sql8);
+$recuperados_semana = array();
+while ($row8 = mysqli_fetch_row($result8)) {
+    $recuperados_semana[$row8[0]] = $row8[1];
+}
+
+/* Textos para el gráfico (sin datos se imprime "," como antes) */
+$js_categorias = array(); $js_casos = array(); $js_recuperados = array();
+foreach ($semanas as $s) {
+    $js_categorias[]  = "'SEMANA " . $s . "'";
+    $js_casos[]       = $casos_semana[$s];
+    $js_recuperados[] = isset($recuperados_semana[$s]) ? $recuperados_semana[$s] : 0;
+}
+$txt_categorias  = count($js_categorias) ? implode(',', $js_categorias)  : ',';
+$txt_casos       = count($js_casos)      ? implode(',', $js_casos)       : ',';
+$txt_recuperados = count($js_categorias) ? implode(',', $js_recuperados) : ',';
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -50,49 +97,7 @@ $(function () {
         },
         xAxis: {
             categories: [
- <?php
-$numero = 0;
-$sql = " SELECT notificacion_ep.semana_ep FROM notificacion_ep, registro_enfermedad WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-$sql.= " AND registro_enfermedad.idsospecha_diag='$idsospecha_diag_estab' AND notificacion_ep.idestablecimiento_salud='$idestablecimiento_salud' AND notificacion_ep.gestion ='$gestion'  ";
-$sql.= " AND notificacion_ep.estado='CONSOLIDADO' GROUP BY notificacion_ep.semana_ep ORDER BY notificacion_ep.semana_ep ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-             'SEMANA <?php echo $row[0];?>'
-
-                           <?php
-
-$numero++;
-
-if ($numero == $total) {
-
-echo "";
-
-
-}
-else {
-
-
-
-echo ",";
-
-}
-
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-
-}
-?>
+             <?php echo $txt_categorias; ?>
             ],
             plotBands: [{ // visualize the weekend
                 from: 4.5,
@@ -121,55 +126,7 @@ echo ",";
             name: 'SOSPECHAS ',
             data: [
 
-             <?php
-
-$numero = 0;
-$sql = " SELECT notificacion_ep.semana_ep FROM notificacion_ep, registro_enfermedad WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-$sql.= " AND registro_enfermedad.idsospecha_diag='$idsospecha_diag_estab' AND notificacion_ep.idestablecimiento_salud='$idestablecimiento_salud' AND notificacion_ep.gestion ='$gestion'  ";
-$sql.= " AND notificacion_ep.estado='CONSOLIDADO' GROUP BY notificacion_ep.semana_ep ORDER BY notificacion_ep.semana_ep ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT sum(registro_enfermedad.cifra) FROM registro_enfermedad, notificacion_ep ";
-$sql7.= " WHERE registro_enfermedad.idnotificacion_ep=notificacion_ep.idnotificacion_ep ";
-$sql7.= " AND registro_enfermedad.idsospecha_diag='$idsospecha_diag_estab' AND notificacion_ep.semana_ep='$row[0]' ";
-$sql7.= " AND registro_enfermedad.gestion='$gestion' AND notificacion_ep.idestablecimiento_salud='$idestablecimiento_salud' AND notificacion_ep.estado='CONSOLIDADO'";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_fetch_array($result7);
-$cifra_semanal = $row7[0];
-?>
-             <?php echo $cifra_semanal; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+             <?php echo $txt_casos; ?>
             ]
         },
 
@@ -177,53 +134,7 @@ Si no se encontraron resultados
     name: 'RECUPERADOS',
     data: [
 
-<?php
-$numero = 0;
-$sql_r = " SELECT seguimiento_ep.idsemana_ep FROM seguimiento_ep, notificacion_ep WHERE seguimiento_ep.idnotificacion_ep=notificacion_ep.idnotificacion_ep  ";
-$sql_r.= " AND notificacion_ep.estado='CONSOLIDADO' AND seguimiento_ep.idsospecha_diag='$idsospecha_diag_estab' AND notificacion_ep.idestablecimiento_salud='$idestablecimiento_salud' ";
-$sql_r.= " AND notificacion_ep.gestion='$gestion' GROUP BY seguimiento_ep.idsemana_ep ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
-if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-?>
-
-<?php
-$sql7 = " SELECT count(seguimiento_ep.idseguimiento_ep) FROM seguimiento_ep, notificacion_ep ";
-$sql7.= " WHERE seguimiento_ep.idnotificacion_ep=notificacion_ep.idnotificacion_ep AND seguimiento_ep.idestado_paciente='2' AND notificacion_ep.gestion='$gestion' ";
-$sql7.= " AND seguimiento_ep.idsospecha_diag='$idsospecha_diag_estab' AND seguimiento_ep.idsemana_ep='$row[0]' AND notificacion_ep.idestablecimiento_salud='$idestablecimiento_salud' ";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_fetch_array($result7);
-$recuperados = $row7[0];
-?>
-<?php echo $recuperados; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+<?php echo $txt_recuperados; ?>
 ]   }
         
     ]
