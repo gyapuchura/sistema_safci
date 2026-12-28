@@ -1,410 +1,230 @@
 <?php include('../cabf.php');?>
 <?php include("../inc.config.php");
-$gestion = date("Y");
+/**
+ * Mapa de ubicación de las familias de un área de influencia (mismo criterio que ubicacion_familias_municipio.php).
+ * Una sola consulta: cada carpeta consolidada con su ubicación actual y su ÚLTIMA evaluación familiar
+ * (antes: dos consultas + 1 consulta por familia, familias repetidas y color según una evaluación cualquiera).
+ */
+mysqli_set_charset($link, 'utf8mb4');
+$idarea_influencia = (int)($_GET['idarea_influencia'] ?? 0);
 
-$idarea_influencia = $_GET['idarea_influencia'];
+// Área de influencia, su establecimiento y el municipio del establecimiento
+$sql_a = " SELECT t.tipo_area_influencia, a.area_influencia, a.latitud, a.longitud, ";
+$sql_a.= " e.establecimiento_salud, e.latitud, e.longitud, e.idtipo_establecimiento, te.tipo_establecimiento, n.nivel_establecimiento, ";
+$sql_a.= " m.municipio, d.departamento, CAST(m.cod_municipio AS UNSIGNED) ";
+$sql_a.= " FROM area_influencia a ";
+$sql_a.= " LEFT JOIN tipo_area_influencia t ON t.idtipo_area_influencia=a.idtipo_area_influencia ";
+$sql_a.= " LEFT JOIN establecimiento_salud e ON e.idestablecimiento_salud=a.idestablecimiento_salud ";
+$sql_a.= " LEFT JOIN tipo_establecimiento te ON te.idtipo_establecimiento=e.idtipo_establecimiento ";
+$sql_a.= " LEFT JOIN nivel_establecimiento n ON n.idnivel_establecimiento=e.idnivel_establecimiento ";
+$sql_a.= " LEFT JOIN municipios m ON m.idmunicipio=e.idmunicipio ";
+$sql_a.= " LEFT JOIN departamento d ON d.iddepartamento=m.iddepartamento ";
+$sql_a.= " WHERE a.idarea_influencia=$idarea_influencia ";
+$row_a = mysqli_fetch_row(mysqli_query($link, $sql_a));
 
-$sql1 = " SELECT carpeta_familiar.idcarpeta_familiar, carpeta_familiar.familia, tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia,  ";
-$sql1.= " ubicacion_cf.avenida_calle, ubicacion_cf.no_puerta, ubicacion_cf.latitud, ubicacion_cf.longitud   ";
-$sql1.= " FROM carpeta_familiar, area_influencia, tipo_area_influencia, ubicacion_cf WHERE ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND  ";
-$sql1.= " ubicacion_cf.idarea_influencia=area_influencia.idarea_influencia AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia ";
-$sql1.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ORDER BY carpeta_familiar.idcarpeta_familiar DESC LIMIT 1 ";
-$result1 = mysqli_query($link,$sql1);
-$row1 = mysqli_fetch_array($result1);
+function punto_valido($lat, $lng) {
+    $lat = trim((string)$lat); $lng = trim((string)$lng);
+    if (!is_numeric($lat) || !is_numeric($lng) || (float)$lat == 0 || (float)$lng == 0) return null;
+    return array(round((float)$lat, 6), round((float)$lng, 6));
+}
+$nombre_area   = $row_a ? trim($row_a[0].' '.$row_a[1]) : '';
+$municipio     = $row_a ? (string)$row_a[10] : '';
+$departamento  = $row_a ? (string)$row_a[11] : '';
+$cod_municipio = $row_a ? (int)$row_a[12] : 0;
+$area_datos = array('nombre' => $nombre_area, 'punto' => $row_a ? punto_valido($row_a[2], $row_a[3]) : null);
+$est_datos  = array(
+    'nombre' => $row_a ? trim((string)$row_a[4]) : '',
+    'tipo'   => $row_a ? (int)$row_a[7] : 0,
+    'tipo_n' => $row_a ? (string)$row_a[8] : '',
+    'nivel'  => $row_a ? (string)$row_a[9] : '',
+    'punto'  => $row_a ? punto_valido($row_a[5], $row_a[6]) : null
+);
 
-$latitud_c  = $row1[6];
-$longitud_c = $row1[7];
-$zoom_c     = 16;
+// Última evaluación = mayor idevaluacion_familiar_cf de la carpeta (consulta índice-solamente por idcarpeta_familiar)
+$sql = " SELECT c.idcarpeta_familiar, c.familia, t.tipo_area_influencia, a.area_influencia, u.avenida_calle, u.no_puerta, u.latitud, u.longitud, ";
+$sql.= " (SELECT e.evaluacion_familiar FROM evaluacion_familiar_cf e WHERE e.idcarpeta_familiar=c.idcarpeta_familiar ";
+$sql.= "  ORDER BY e.idevaluacion_familiar_cf DESC LIMIT 1) AS evaluacion ";
+$sql.= " FROM carpeta_familiar c ";
+$sql.= " JOIN ubicacion_cf u ON u.idcarpeta_familiar=c.idcarpeta_familiar AND u.ubicacion_actual='SI' ";
+$sql.= " JOIN area_influencia a ON a.idarea_influencia=c.idarea_influencia ";
+$sql.= " JOIN tipo_area_influencia t ON t.idtipo_area_influencia=a.idtipo_area_influencia ";
+$sql.= " WHERE c.idarea_influencia=$idarea_influencia AND c.estado='CONSOLIDADO' AND u.latitud!='' AND u.longitud!='' ";
+$sql.= " GROUP BY c.idcarpeta_familiar ORDER BY c.idcarpeta_familiar DESC ";
+$result = mysqli_query($link, $sql);
+
+$riesgos = array('FAMILIA CON RIESGO BAJO' => 1, 'FAMILIA CON RIESGO MEDIANO' => 2, 'FAMILIA CON RIESGO ALTO' => 3);
+$areas = array(); $area_idx = array();
+$familias = array();
+$conteo = array(0, 0, 0, 0);   // 0 = sin evaluación, 1 bajo, 2 mediano, 3 alto
+$descartadas = 0;
+while ($r = mysqli_fetch_row($result)) {
+    $p = punto_valido($r[6], $r[7]);
+    if (!$p) { $descartadas++; continue; }
+    $area = $r[2].' '.$r[3];
+    if (!isset($area_idx[$area])) { $area_idx[$area] = count($areas); $areas[] = $area; }
+    $nivel = $riesgos[$r[8]] ?? 0;
+    $conteo[$nivel]++;
+    // [lat, lng, nivel, id, familia, índice de área, calle Nro.]
+    $familias[] = array($p[0], $p[1], $nivel, (int)$r[0], $r[1], $area_idx[$area], $r[4].' Nro. '.$r[5]);
+}
+$json_flags = JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 ?>
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FAMILIAS - AREA DE INFLUENCIA</title>
-  
-  <style>
-    #safci {
-      width: 100%;
-      height: 800px;
-      box-shadow: 5px 5px 5px #888;
-    }
-    .filtro {
-      display: flex;
-      flex-direction: row;
-      justify-content: flex-start;
-      align-items: center;
-      margin-bottom: 10px;
-    }
-    select {
-      margin-right: 10px;
-    }
-    #location {
-      margin-top: 10px;
-    }
-    .icon-container {
-  background-color: white;
-  border: 1px solid black;
-  border-radius: 50%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-}
-.custom-icon {
-  font-size: 24px;
-}
-  </style>
-  
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css" />
   <script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
-
+  <style>
+    body { font-family: Arial, sans-serif; margin: 10px; }
+    h2 { margin: 0 0 8px; font-size: 20px; }
+    #safci { width: 100%; height: 800px; box-shadow: 5px 5px 5px #888; }
+    .filtros { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-bottom: 8px; font-size: 14px; }
+    .filtros label { cursor: pointer; display: flex; align-items: center; gap: 4px; }
+    .filtros img { width: 22px; height: 22px; }
+    .gris { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: #9e9e9e; border: 2px solid #fff; box-shadow: 0 0 0 1px #666; }
+    .nota { font-size: 12px; color: #666; }
+    .nombre-mun div {
+      transform: translate(-50%, -50%); display: inline-block; white-space: nowrap;
+      font-size: 22px; font-weight: bold; letter-spacing: 1px; color: #00bfff;
+      text-shadow: -2px -2px 0 #003040, 2px -2px 0 #003040, -2px 2px 0 #003040, 2px 2px 0 #003040, 0 0 6px #000;
+    }
+  </style>
 </head>
 <body>
 
-<div class="filtro">
-  <div class="nivel"></div>
+<h2>MAPA DE UBICACIÓN DE LAS FAMILIAS - <?php echo htmlspecialchars(mb_strtoupper($nombre_area));?>
+  <small style="font-weight:normal;font-size:13px;">(<?php echo htmlspecialchars(trim($municipio.' - '.$departamento, ' -'));?>)</small></h2>
 
-  <div class="depa"></div>
-
-
+<div class="filtros">
+  <b><?php echo number_format(count($familias), 0, ',', '.');?> familias</b>
+  <label><input type="checkbox" class="f_riesgo" value="1" checked> <img src="../sala_situacional/marcadores/casa_verde.png" alt=""> Riesgo bajo (<?php echo number_format($conteo[1], 0, ',', '.');?>)</label>
+  <label><input type="checkbox" class="f_riesgo" value="2" checked> <img src="../sala_situacional/marcadores/casa_amarilla.png" alt=""> Riesgo mediano (<?php echo number_format($conteo[2], 0, ',', '.');?>)</label>
+  <label><input type="checkbox" class="f_riesgo" value="3" checked> <img src="../sala_situacional/marcadores/casa_roja.png" alt=""> Riesgo alto (<?php echo number_format($conteo[3], 0, ',', '.');?>)</label>
+  <?php if ($conteo[0] > 0) { ?>
+  <label><input type="checkbox" class="f_riesgo" value="0" checked> <span class="gris"></span> Sin evaluación (<?php echo number_format($conteo[0], 0, ',', '.');?>)</label>
+  <?php } ?>
 </div>
 
-<h2>MAPA DE UBICACIÓN DE LAS FAMILIAS - <?php echo mb_strtoupper($row1[2].' '.$row1[3]);?></h2>
-
+<div class="nota" style="margin:-4px 0 6px">Los grupos toman el color del riesgo que predomina entre sus familias; un <b style="color:#d32f2f">anillo rojo</b> indica que el grupo incluye familias con riesgo alto. Pase el cursor sobre un grupo para ver el detalle.</div>
 <div id="safci"></div>
+<?php if ($descartadas > 0) { ?>
+<div class="nota"><?php echo $descartadas;?> familia(s) con coordenadas no válidas no se muestran en el mapa.</div>
+<?php } ?>
 
-<script type="text/javascript" src="../js/municipios.js"></script>
-
+<script type="text/javascript" src="../js/municipios_simple.js"></script>
+<script type="text/javascript" src="../js/mapa_satelital.js"></script>
+<script type="text/javascript" src="../js/cluster_riesgo.js"></script>
+<script type="text/javascript" src="../js/iconos_establecimiento.js"></script>
 <script>
+var familias = <?php echo json_encode($familias, $json_flags);?>;
+var areas    = <?php echo json_encode($areas, $json_flags);?>;
+var area     = <?php echo json_encode($area_datos, $json_flags);?>;
+var est      = <?php echo json_encode($est_datos, $json_flags);?>;
+var codMunicipio = <?php echo $cod_municipio;?>;
+var NOMBRE_RIESGO = ['SIN EVALUACIÓN', 'FAMILIA CON RIESGO BAJO', 'FAMILIA CON RIESGO MEDIANO', 'FAMILIA CON RIESGO ALTO'];
 
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+}
 
-var familia ={"type":"FeatureCollection","features":[
+var capas = SatelitalSAFCI.capas();             // js/mapa_satelital.js
+var lyr_mapa = capas.mapa, lyr_satelite = capas.satelite;
+var map = L.map('safci', { layers: [lyr_satelite], center: [-16.5, -64.7], zoom: 6, maxZoom: 21 });
+L.control.scale({ imperial: false }).addTo(map);
 
-        <?php
-        /****** Areas de influencia del Establecimiento de salud *********/
-        $numero5 = 1;
-        $sql5 = " SELECT carpeta_familiar.idcarpeta_familiar, carpeta_familiar.familia, tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia,  ";
-        $sql5.= "  ubicacion_cf.avenida_calle, ubicacion_cf.no_puerta, ubicacion_cf.latitud, ubicacion_cf.longitud, evaluacion_familiar_cf.evaluacion_familiar ";
-        $sql5.= "  FROM evaluacion_familiar_cf, carpeta_familiar, area_influencia, tipo_area_influencia, ubicacion_cf WHERE  evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-        $sql5.= "  AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND  carpeta_familiar.idarea_influencia=area_influencia.idarea_influencia ";
-        $sql5.= "  AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.ubicacion_actual='SI' ";
-        $sql5.= "  AND carpeta_familiar.idarea_influencia='$idarea_influencia' AND evaluacion_familiar_cf.evaluacion_familiar='FAMILIA CON RIESGO MEDIANO' AND evaluacion_familiar_cf.evaluacion_familiar !='' GROUP BY carpeta_familiar.idcarpeta_familiar ORDER BY carpeta_familiar.idcarpeta_familiar DESC ";
-        $result5 = mysqli_query($link,$sql5);
-        $total5 = mysqli_num_rows($result5);
-        if ($row5 = mysqli_fetch_array($result5)){
-        mysqli_field_seek($result5,0);
-        while ($field5 = mysqli_fetch_field($result5)){
-        } do {
-
-                $sql_r = " SELECT idevaluacion_familiar_cf, evaluacion_familiar FROM evaluacion_familiar_cf WHERE idcarpeta_familiar='$row5[0]' ";
-                $sql_r.= " ORDER BY idevaluacion_familiar_cf DESC LIMIT 1  ";
-                $result_r = mysqli_query($link,$sql_r);
-                $row_r = mysqli_fetch_array($result_r);
-                $riesgo_cf = $row_r[1];
-
-                $famnilia_name = json_encode($row5[1]);
-
-                $calle_familia=json_encode($row5[4].' Nro. '.$row5[5]);
-
-            ?>
-
-    {"type":"Feature",
-      "id":"<?php echo 'familia.'.$numero5;?>",
-      "geometry":{"type":"Point",
-                  "coordinates":[<?php echo $row5[7];?>,<?php echo $row5[6];?>]},
-      "geometry_name":"the_geom",
-      "properties":{"fid":<?php echo $numero5;?>,
-                 "gml_id":"<?php echo 'familia.'.$numero5;?>",
-                 "ID":<?php echo $row5[0];?>,
-                 "TIPO":"4",
-                 "FAMILY":<?php echo json_encode($row5[1]);?>,
-                 "UBICACION":<?php echo json_encode($row5[2].' '.$row5[3]);?>,
-                 "LAT":<?php echo $row5[6];?>,
-                 "LONG":<?php echo $row5[7];?>,
-                 "CALLE":<?php echo json_encode($row5[4].' Nro. '.$row5[5]);?>,
-                 "RIESGO_CF":"<?php echo $row5[8];?>"
-
-                }},
-        <?php 
-        $numero5++;
-        } while ($row5 = mysqli_fetch_array($result5));
-        } else {
-        }
-        ?>  
-
-          ],
-        "totalFeatures":2810,
-        "numberMatched":2810,
-        "numberReturned":2810,
-        "timeStamp":"2024-03-15T14:34:27.724Z",
-        "crs":{"type":"name",
-               "properties":{"name":"urn:ogc:def:crs:EPSG::4326"}}}
-
-
-        var mapbox_url = 'https://api.mapbox.com/styles/v1/{id}/tiles/{z}/{x}/{y}?access_token=pk.eyJ1Ijoiam9ubnltY2N1bGxhZ2giLCJhIjoiY2xsYzdveWh4MGhwcjN0cXV5Z3BwMXA1dCJ9.QoEHzPNq9DtTRrdtXfOdrw';
-        var mapbox_attribution = '© Mapbox © OpenStreetMap Contributors';
-        var esri_url ='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-        var esri_attribution = '© Esri © OpenStreetMap Contributors';
-   
-               
-        var lyr_streets   = L.tileLayer(mapbox_url, {id: 'safci', maxZoom:18, tileSize: 512, zoomOffset: -1, attribution: mapbox_attribution});
-        var lyr_satellite = L.tileLayer(esri_url, {id: 'safci', maxZoom: 18, tileSize: 512, zoomOffset: -1, attribution: esri_attribution});
-        var marker = L.marker([<?php echo $row1[6];?>, <?php echo $row1[7];?>]).bindPopup('<?php echo $row1[2].' '.$row1[3];?>');
-        var lg_markers = L.layerGroup([marker]);
-
-          var map = L.map('safci', {
-            center: [<?php echo $row1[6];?>, <?php echo $row1[7];?>],
-            zoom: <?php echo $zoom_c;?>,
-            layers: [lyr_streets, lyr_satellite,  lg_markers]
-        });  
-
-          var baseMaps = {
-            "MAPA": lyr_streets,
-            "SATÉLITE": lyr_satellite
-        };
-          var overlayMaps = {
-            "Marcador": lg_markers,
-        };
-
-        L.control.layers(baseMaps, overlayMaps).addTo(map);
-
-  L.tileLayer('http://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: 'Map data &copy; <a href="http://openstreetmap.org">OpenStreetMap</a> contributors, <a href="http://creativecommons.org/licenses/by-sa/2.0/">CC-BY-SA</a>, Imagery © <a href="http://cloudmade.com">CloudMade</a>',
-    maxZoom: 18
+// Límite del municipio en línea celeste, con su nombre
+var limite = L.geoJson(municipios_simple, {
+  filter: function (f) { return parseInt(f.properties.c_ut, 10) === codMunicipio; },
+  style: { color: '#00bfff', weight: 3, opacity: 1, fill: false },
+  interactive: false
+}).addTo(map);
+map.createPane('nombre_mun');
+map.getPane('nombre_mun').style.zIndex = 650;
+map.getPane('nombre_mun').style.pointerEvents = 'none';
+if (limite.getLayers().length) {
+  L.marker(limite.getBounds().getCenter(), {
+    pane: 'nombre_mun', interactive: false, keyboard: false,
+    icon: L.divIcon({ className: 'nombre-mun', iconSize: [0, 0],
+      html: '<div>' + esc(<?php echo json_encode(mb_strtoupper($municipio), $json_flags);?>) + '</div>' })
   }).addTo(map);
-  
-  var datosGjson; // Asegúrate de cargar correctamente tus datos GeoJSON
+}
 
-  function Filtrarnivel(DEPARTAMEN) {
-    return datosGjson.features.filter(function(feature) {
-      return feature.properties.DEPARTAMEN === DEPARTAMEN;
-    });
-  }
+function icono(url) {
+  return L.icon({ iconUrl: url, iconSize: [35, 35], iconAnchor: [15, 40],
+    shadowUrl: '../sala_situacional/marcadores/icono_sombra.png', shadowSize: [35, 50], shadowAnchor: [0, 55], popupAnchor: [0, -40] });
+}
+var ICONOS = [
+  L.divIcon({ className: '', html: '<span class="gris"></span>', iconSize: [18, 18], iconAnchor: [9, 9], popupAnchor: [0, -8] }),
+  icono('../sala_situacional/marcadores/casa_verde.png'),
+  icono('../sala_situacional/marcadores/casa_amarilla.png'),
+  icono('../sala_situacional/marcadores/casa_roja.png')
+];
 
-  document.getElementsByClassName('depa')[0].addEventListener('change', function() {
-    var depsel = this.value;
-    var municipiosel = Filtrarnivel(depsel);
-    var selectmun = document.getElementsByClassName('Mun')[0];
-    selectmun.innerHTML = ''; // Limpiar opciones actuales
-
-    municipiosel.forEach(function(munis) {
-      var option = document.createElement('option');
-      option.value = munis.properties.MUNICIPIO;
-      option.textContent = munis.properties.MUNICIPIO; // Agregar texto de visualización
-      selectmun.appendChild(option);
-    });
+// Un marcador por familia; el popup se arma recién al hacer clic
+var marcadores = familias.map(function (f, i) {
+  var m = L.marker([f[0], f[1]], { icon: ICONOS[f[2]], riesgo: f[2] });
+  m.idx = i;
+  m.bindPopup(function () {
+    var d = familias[m.idx];
+    return '<h3>Familia : ' + esc(d[4]) + '</h3>' +
+      '<p><b>Ubicación : </b>' + esc(areas[d[5]]) + '</p>' +
+      '<p><b>Coordenadas : </b>' + d[0] + ', ' + d[1] + '</p>' +
+      '<p><b>Avenida/Calle/Carretera/camino : </b>' + esc(d[6]) + '</p>' +
+      '<p><b>Riesgo : </b>' + NOMBRE_RIESGO[d[2]] + '</p>' +
+      '<p><a href="imprime_carpeta_familiar.php?idcarpeta_familiar=' + d[3] + '" target="_blank" ' +
+      'onclick="window.open(this.href, this.target, \'width=1280,height=800,top=50,left=200,scrollbars=YES\'); return false;">' +
+      '<b>VER CARPETA FAMILIAR</b></a></p>';
   });
-
-  function getColor(d) {
-    return  d === 'Beni' ? '#E37CA8' :
-            d === 'Chuquisaca' ? '#FD8D3C' : 
-            d === 'Cochabamba' ? '#FC4E2A' :
-            d === 'La Paz' ? '#E3E17C' : 
-            d === 'Oruro' ? '#BD0026' :
-            d === 'Pando' ? '#7CE3A8' : 
-            d === 'Potosí' ? '#00A65A' :  
-            d === 'Santa Cruz' ? '#7C7FE3' :
-            d === 'Tarija' ? '#800026' :
-            '#FFEDA0'; 
-  }
-
-  function style(feature) { 
-    return { 
-      fillColor: getColor(feature.properties.DEPARTAMEN), 
-      weight: 1, 
-      opacity: 1, 
-      color: 'black', 
-      dashArray: '2', 
-      fillOpacity: 0.1 
-    }; 
-  }
-
-  function popup(feature, layer) { 
-    layer.bindPopup('<h3> Municipio: ' + feature.properties.MUNICIPIO + '</h3><h4> Departamento: ' + feature.properties.DEPARTAMEN + '</h4>');
-  }
-  
-  L.geoJson(municipios, { style: style, onEachFeature: popup }).addTo(map);
-  L.control.scale().addTo(map); 
-
-  // Crear un marcador
-  var marker = L.marker([<?php echo $latitud_c;?>,<?php echo $longitud_c;?>], { draggable: true }).addTo(map);
-
-  // Listener para el movimiento del marcador
-  marker.on('dragend', function(event) {
-    var position = marker.getLatLng();
-    document.getElementById('lat').value = position.lat.toFixed(6); // Mostrar latitud
-    document.getElementById('lng').value = position.lng.toFixed(6); // Mostrar longitud
-  });
-
-        var Icono_v = L.icon({
-        iconUrl: "../sala_situacional/marcadores/casa_verde.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Icono_a = L.icon({
-        iconUrl: "../sala_situacional/marcadores/casa_amarilla.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Icono_r = L.icon({
-        iconUrl: "../sala_situacional/marcadores/casa_roja.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Vecinal = L.icon({
-        iconUrl: "../sala_situacional/marcadores/marcador_rojo_bl.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Puesto_salud = L.icon({
-        iconUrl: "../sala_situacional/marcadores/marcador_amarillo.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Ambulatorio = L.icon({
-        iconUrl: "../sala_situacional/marcadores/marcador_violeta.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Internacion = L.icon({
-        iconUrl: "../sala_situacional/marcadores/marcador_verde.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Integral = L.icon({
-        iconUrl: "../sala_situacional/marcadores/marcador_azul.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Hospital_seg = L.icon({
-        iconUrl: "../sala_situacional/marcadores/hospital_rojo.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Hospital_gen = L.icon({
-        iconUrl: "../sala_situacional/marcadores/eess_blanco_celeste.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-        var Establecim = L.icon({
-        iconUrl: "../sala_situacional/marcadores/cruz_roja_blanco.png",
-        iconSize: [35, 35],
-        iconAnchor: [15, 40],
-        shadowUrl: "../sala_situacional/marcadores/icono_sombra.png",
-        shadowSize: [35, 50],
-        shadowAnchor: [0, 55],
-        popupAnchor: [0, -40]});
-
-  // Crear el grupo de cluster
-var markers = L.markerClusterGroup();
-
-
-// Cargar el archivo GeoJSON desde establecimientos.js (se asume que ya está cargado)
-L.geoJson(familia, {
-  pointToLayer: function(feature, latlng) {
-    // Crea un marcador por cada punto
-    return L.marker(latlng, { icon: Icono_a });
-  },
-  onEachFeature: function(feature, layer) {
-    // Agregar un popup con la información del establecimiento
-    if (feature.properties) {
-      layer.bindPopup(
-        '<h3>Familia : ' + feature.properties.FAMILY + '</h3>' +
-        '<p><b>Ubicación : </b> ' + feature.properties.UBICACION + '</p>' +
-        '<p><b>Coordenadas : </b> ' + feature.geometry.coordinates[1] + ', ' + feature.geometry.coordinates[0] + '</p>' +
-        '<p><b>Avenida/Calle/Carretera/camino : </b> ' + feature.properties.CALLE + '</p>' +
-        '<p><b>Riésgo : </b> ' + feature.properties.RIESGO_CF + '</p>' 
-
-      );
-    }
-  }
-}).eachLayer(function(layer) {
-  // Agregar cada capa al grupo de marcadores
-  markers.addLayer(layer);
+  return m;
 });
 
-// Agregar el grupo de cluster al mapa
-map.addLayer(markers);
+var grupo = clusterRiesgo({ maxClusterRadius: 60 });   // js/cluster_riesgo.js: color = riesgo que predomina
+map.addLayer(grupo);            // con maxZoom 21: el cluster arma sus niveles hasta 21
+SatelitalSAFCI.activar(map, capas);   // SATÉLITE/MAPA + zoom máximo según imagen disponible
 
-// Datos de todos los areas de influencia 
+// Punto del área de influencia y su establecimiento de salud (fuera del cluster, siempre visibles)
+if (area.punto) {
+  L.marker(area.punto, { zIndexOffset: 900,
+    icon: icono('../sala_situacional/marcadores/comunidad.png') }).addTo(map)
+    .bindPopup('<h3>' + esc(area.nombre) + '</h3><p><b>Coordenadas:</b> ' + area.punto[0] + ', ' + area.punto[1] + '</p>');
+}
+if (est.punto) {
+  L.marker(est.punto, { icon: iconoEstablecimiento(est.tipo), zIndexOffset: 1000 }).addTo(map)
+    .bindPopup('<p>Establecimiento : ' + esc(est.nombre) + '</p><p>' + esc(est.nivel) + '</p><p>Tipo : ' + esc(est.tipo_n) + '</p>');
+}
 
-            <?php
-            /****** Areas de influencia del Establecimiento de salud *********/
-            $numero4 = 0;
-            $sql4 = " SELECT carpeta_familiar.idcarpeta_familiar, carpeta_familiar.familia, tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia,  ";
-            $sql4.= "  ubicacion_cf.avenida_calle, ubicacion_cf.no_puerta, ubicacion_cf.latitud, ubicacion_cf.longitud, evaluacion_familiar_cf.evaluacion_familiar ";
-            $sql4.= "  FROM evaluacion_familiar_cf, carpeta_familiar, area_influencia, tipo_area_influencia, ubicacion_cf WHERE  evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-            $sql4.= "  AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND  carpeta_familiar.idarea_influencia=area_influencia.idarea_influencia ";
-            $sql4.= "  AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.ubicacion_actual='SI' ";
-            $sql4.= "  AND carpeta_familiar.idarea_influencia='$idarea_influencia' AND evaluacion_familiar_cf.evaluacion_familiar !='FAMILIA CON RIESGO MEDIANO' AND evaluacion_familiar_cf.evaluacion_familiar !='' GROUP BY carpeta_familiar.idcarpeta_familiar ORDER BY carpeta_familiar.idcarpeta_familiar DESC   ";
-            $result4 = mysqli_query($link,$sql4);
-            $total4 = mysqli_num_rows($result4);
-            if ($row4 = mysqli_fetch_array($result4)){
-            mysqli_field_seek($result4,0);
-            while ($field4 = mysqli_fetch_field($result4)){
-            } do {
-           
-    
-            $popup_familia = json_encode('<p>FAMILIA: '.$row4[1].'</p><p>'.$row4[2].' '.$row4[3].'</p><p>Direccion :'.$row4[4].' Nº '.$row4[5].'</p><p>'.$row4[8]);
-?>
+function aplicarFiltro() {
+  var activos = {};
+  document.querySelectorAll('.f_riesgo').forEach(function (c) { if (c.checked) activos[c.value] = true; });
+  grupo.clearLayers();
+  grupo.addLayers(marcadores.filter(function (m) { return activos[familias[m.idx][2]]; }));
+}
+document.querySelectorAll('.f_riesgo').forEach(function (c) { c.addEventListener('change', aplicarFiltro); });
+aplicarFiltro();
 
-        L.marker([<?php echo $row4[6];?>, <?php echo $row4[7];?>], 
-        {icon:
-        <?php if ($row4[8] == 'FAMILIA CON RIESGO BAJO') {echo "Icono_v"; } else { if ($row4[8] == 'FAMILIA CON RIESGO MEDIANO') {echo "Icono_a";} else {if ($row4[8] == 'FAMILIA CON RIESGO ALTO') {echo "Icono_r";} else { } } } ?>
-        }).addTo(map).bindPopup(<?php echo $popup_familia;?>)
-
-            <?php 
-            $numero4++;
-            } while ($row4 = mysqli_fetch_array($result4));
-            } else {
-            }
-            ?>
-  
-
+// Encuadre del 98 % central de las familias (unas pocas coordenadas mal registradas no deben alejar todo el mapa)
+// (el punto del área no entra: si está mal registrado alejaría el mapa); si no hay familias, el área o el
+// establecimiento; si tampoco, el municipio
+function limitesCentrales(pts) {
+  if (pts.length < 20) return L.latLngBounds(pts);
+  var la = pts.map(function (p) { return p[0]; }).sort(function (a, b) { return a - b; });
+  var lo = pts.map(function (p) { return p[1]; }).sort(function (a, b) { return a - b; });
+  var i = Math.floor(pts.length * 0.01), j = pts.length - 1 - i;
+  return L.latLngBounds([la[i], lo[i]], [la[j], lo[j]]);
+}
+if (familias.length) {
+  map.fitBounds(limitesCentrales(familias.map(function (f) { return [f[0], f[1]]; })), { padding: [30, 30] });
+} else if (area.punto || est.punto) {
+  map.setView(area.punto || est.punto, 16);
+} else if (limite.getLayers().length) {
+  map.fitBounds(limite.getBounds());
+}
 </script>
 
 </body>
