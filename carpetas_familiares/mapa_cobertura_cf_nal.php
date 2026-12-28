@@ -29,7 +29,7 @@ while ($r = mysqli_fetch_row($result_i)) { $integrantes[(int)$r[0]] = (int)$r[1]
 
 $datos = array();
 $departamentos = array();
-$tot_cons = 0; $tot_proc = 0; $mun_con_cf = 0;
+$tot_cons = 0; $tot_proc = 0; $tot_int = 0; $mun_con_cf = 0;
 while ($row = mysqli_fetch_assoc($result)) {
     $cod = (int)$row['cod'];
     if ($cod == 0) { continue; }
@@ -48,6 +48,7 @@ while ($row = mysqli_fetch_assoc($result)) {
     $departamentos[(int)$row['cod_dep']] = $row['departamento'];
     $tot_cons += $cons;
     $tot_proc += $proc;
+    $tot_int += $datos[$cod]['int'];
     if ($cons > 0) { $mun_con_cf++; }
 }
 ksort($departamentos);
@@ -123,16 +124,17 @@ $json_flags = JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
     </select>
   </label>
   <label class="no-print">Etiquetas:
-    <select id="modo_etq">
+    <select id="modo_etq" autocomplete="off">
       <option value="auto">Automático (nombre donde cabe)</option>
       <option value="nombre">Nombre y cantidad</option>
       <option value="numero">Número (ver cuadro)</option>
-      <option value="ninguna">Sin etiquetas</option>
+      <option value="ninguna" selected>Sin etiquetas</option>
     </select>
   </label>
   <button type="button" class="btn-imp no-print" id="btn_imprimir">IMPRIMIR</button>
   <div class="kpi"><b id="k_cons"><?php echo number_format($tot_cons, 0, ',', '.');?></b><span>Carpetas consolidadas</span></div>
   <div class="kpi"><b id="k_proc"><?php echo number_format($tot_proc, 0, ',', '.');?></b><span>Carpetas en proceso</span></div>
+  <div class="kpi"><b id="k_int"><?php echo number_format($tot_int, 0, ',', '.');?></b><span>Habitantes carpetizados</span></div>
   <div class="kpi"><b id="k_mun"><?php echo $mun_con_cf;?></b><span>Municipios con carpetas</span></div>
 </div>
 
@@ -141,7 +143,7 @@ $json_flags = JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 
 <table id="tabla">
   <thead>
-    <tr><th data-k="num">Nº</th><th data-k="dep">Departamento</th><th data-k="mun">Municipio</th><th data-k="cons">Consolidadas</th><th data-k="proc">En proceso</th><th data-k="eess">Establecimientos</th></tr>
+    <tr><th data-k="num">Nº</th><th data-k="dep">Departamento</th><th data-k="mun">Municipio</th><th data-k="cons">Consolidadas</th><th data-k="proc">En proceso</th><th data-k="eess">Establecimientos</th><th data-k="int">Habitantes carpetizados</th></tr>
   </thead>
   <tbody></tbody>
 </table>
@@ -320,15 +322,16 @@ function dibujarTabla() {
     var r = (typeof x === 'string') ? x.localeCompare(y) : x - y;
     return orden.asc ? r : -r;
   });
-  var tc = 0, tp = 0, tm = 0, sin = [];
+  var tc = 0, tp = 0, ti = 0, tm = 0, sin = [];
   document.querySelector('#tabla tbody').innerHTML = filas.map(function (d) {
-    tc += d.cons; tp += d.proc; if (d.cons > 0) tm++;
+    tc += d.cons; tp += d.proc; ti += d.int; if (d.cons > 0) tm++;
     if (!conLimite[d.cod]) sin.push(d.mun);
     return '<tr><td class="n">' + d.num + '</td><td>' + d.dep + '</td><td>' + d.mun + '</td><td class="n">' + fmt(d.cons) +
-      '</td><td class="n">' + fmt(d.proc) + '</td><td class="n">' + d.eess + '</td></tr>';
+      '</td><td class="n">' + fmt(d.proc) + '</td><td class="n">' + d.eess + '</td><td class="n">' + fmt(d.int) + '</td></tr>';
   }).join('');
   document.getElementById('k_cons').textContent = fmt(tc);
   document.getElementById('k_proc').textContent = fmt(tp);
+  document.getElementById('k_int').textContent = fmt(ti);
   document.getElementById('k_mun').textContent = tm;
   document.getElementById('nota_sin_limite').textContent = sin.length
     ? 'Municipios sin límite en el mapa (aparecen solo en la tabla): ' + sin.join(', ') + '.' : '';
