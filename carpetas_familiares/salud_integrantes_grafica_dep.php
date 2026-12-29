@@ -1071,7 +1071,7 @@ $(function () {
 
 		</script>
 
-            <pre id="morbilidad" style="display:none">
+            <pre id="morbilidad" style="display:none">Browser Version	Total Market Share
             TUBERCULOSIS	    <?php echo $tuberculosis_p;?>%
             INFECCIÓN DE TRANSMISIÓN SEXUAL 	<?php echo $sexual_p;?>%
             MALARIA 	<?php echo $malaria_p;?>%

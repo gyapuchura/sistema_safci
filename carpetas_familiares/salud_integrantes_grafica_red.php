@@ -9,11 +9,13 @@ $gestion                = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
-$idred_salud = $_GET['idred_salud'];
+/* Se convierte a entero para evitar inyeccion SQL */
+$idred_salud = isset($_GET['idred_salud']) ? (int)$_GET['idred_salud'] : 0;
 
-$sql_red = " SELECT idred_salud, red_salud FROM red_salud WHERE idred_salud='$idred_salud' ";
+$sql_red = " SELECT idred_salud, red_salud FROM red_salud WHERE idred_salud = $idred_salud ";
 $result_red = mysqli_query($link,$sql_red);
 $row_red = mysqli_fetch_array($result_red);
+if (!$row_red) { $row_red = array('', ''); }   // red inexistente: titulos sin nombre, sin avisos de PHP
 
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
@@ -79,6 +81,55 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
     flush();
 ?>
 <!-- PANTALLA DE CARGA END -->
+<?php
+/* OPTIMIZACION: antes la pagina ejecutaba ~70 consultas (una por cada grupo, factor de riesgo, morbilidad
+   y celda de discapacidad). Ahora son 4 consultas agrupadas; WITH ROLLUP agrega una fila final con el total.
+   CRITERIO (igual que salud_integrantes_grafica_dep.php y los reportes por redes): PERSONAS distintas de
+   carpetas CONSOLIDADO; antes se contaban registros y una persona con varios factores se repetia.
+   La red se toma de carpeta_familiar (mismo valor que ubicacion_cf en todas las carpetas consolidadas). */
+$filtro_cf = " c.estado = 'CONSOLIDADO' AND c.idred_salud = $idred_salud ";
+
+/* Grupo I: aparentemente sanos */
+$aparentemente_sano = 0;
+$res = mysqli_query($link, " SELECT COUNT(DISTINCT x.idintegrante_cf) FROM carpeta_familiar c
+        JOIN integrante_ap_sano x ON x.idcarpeta_familiar = c.idcarpeta_familiar WHERE $filtro_cf ");
+if ($res && ($r = mysqli_fetch_row($res))) { $aparentemente_sano = (int)$r[0]; }
+
+/* Grupo II: por factor de riesgo + total del grupo (fila ROLLUP) */
+$fr_cf = array_fill(1, 15, 0); $fr_total = 0;
+$res = mysqli_query($link, " SELECT x.idfactor_riesgo_cf, COUNT(DISTINCT x.idintegrante_cf) FROM carpeta_familiar c
+        JOIN integrante_factor_riesgo x ON x.idcarpeta_familiar = c.idcarpeta_familiar WHERE $filtro_cf
+        GROUP BY x.idfactor_riesgo_cf WITH ROLLUP ");
+while ($res && ($r = mysqli_fetch_row($res))) {
+    if ($r[0] === null) { $fr_total = (int)$r[1]; } else { $fr_cf[(int)$r[0]] = (int)$r[1]; }
+}
+
+/* Grupo III: por morbilidad + total del grupo (fila ROLLUP) */
+$mb_cf = array_fill(1, 19, 0); $mb_total = 0;
+$res = mysqli_query($link, " SELECT x.idmorbilidad_cf, COUNT(DISTINCT x.idintegrante_cf) FROM carpeta_familiar c
+        JOIN integrante_morbilidad x ON x.idcarpeta_familiar = c.idcarpeta_familiar WHERE $filtro_cf
+        GROUP BY x.idmorbilidad_cf WITH ROLLUP ");
+while ($res && ($r = mysqli_fetch_row($res))) {
+    if ($r[0] === null) { $mb_total = (int)$r[1]; } else { $mb_cf[(int)$r[0]] = (int)$r[1]; }
+}
+
+/* Grupo IV: por tipo y nivel de discapacidad + total del grupo (fila ROLLUP general) */
+$ds_cf = array(); $ds_total = 0;
+$res = mysqli_query($link, " SELECT x.idtipo_discapacidad_cf, x.idnivel_discapacidad_cf, COUNT(DISTINCT x.idintegrante_cf) FROM carpeta_familiar c
+        JOIN integrante_discapacidad x ON x.idcarpeta_familiar = c.idcarpeta_familiar WHERE $filtro_cf
+        GROUP BY x.idtipo_discapacidad_cf, x.idnivel_discapacidad_cf WITH ROLLUP ");
+while ($res && ($r = mysqli_fetch_row($res))) {
+    if ($r[0] === null) { $ds_total = (int)$r[2]; }
+    elseif ($r[1] !== null) { $ds_cf[(int)$r[0]][(int)$r[1]] = (int)$r[2]; }
+}
+
+/* Catalogos de discapacidad */
+$tipos_ds = array(); $niveles_ds = array();
+$res = mysqli_query($link, " SELECT idtipo_discapacidad_cf, tipo_discapacidad_cf FROM tipo_discapacidad_cf ORDER BY idtipo_discapacidad_cf ");
+while ($res && ($r = mysqli_fetch_row($res))) { $tipos_ds[(int)$r[0]] = $r[1]; }
+$res = mysqli_query($link, " SELECT idnivel_discapacidad_cf, nivel_discapacidad_cf FROM nivel_discapacidad_cf ORDER BY idnivel_discapacidad_cf ");
+while ($res && ($r = mysqli_fetch_row($res))) { $niveles_ds[(int)$r[0]] = $r[1]; }
+?>
 		<style type="text/css">
 ${demo.css}
 		</style>
@@ -153,40 +204,17 @@ $(function () {
             });
 
             <?php
-$sql_a =" SELECT COUNT(integrante_ap_sano.idintegrante_ap_sano) FROM integrante_ap_sano, ubicacion_cf, carpeta_familiar  ";
-$sql_a.=" WHERE integrante_ap_sano.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_a.=" AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.idred_salud='$idred_salud' ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-$aparentemente_sano = $row_a[0];
-
-$sql_b =" SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-$sql_b.=" WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_b.=" AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.idred_salud='$idred_salud' ";
-$result_b = mysqli_query($link,$sql_b);
-$row_b = mysqli_fetch_array($result_b);
-$factor_riesgo = $row_b[0];
-
-$sql_c =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-$sql_c.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql_c.=" AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.idred_salud='$idred_salud' ";
-$result_c = mysqli_query($link,$sql_c);
-$row_c = mysqli_fetch_array($result_c);
-$morbilidad =$row_c[0];
-
-$sql_d =" SELECT COUNT(integrante_discapacidad.idintegrante_discapacidad) FROM integrante_discapacidad, ubicacion_cf, carpeta_familiar  ";
-$sql_d.=" WHERE integrante_discapacidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql_d.=" AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.idred_salud='$idred_salud' ";
-$result_d = mysqli_query($link,$sql_d);
-$row_d = mysqli_fetch_array($result_d);
-$discapacidad = $row_d[0];
+/* Valores calculados al inicio (consultas agrupadas) */
+$factor_riesgo = $fr_total;
+$morbilidad    = $mb_total;
+$discapacidad  = $ds_total;
 
 $total = $aparentemente_sano + $factor_riesgo + $morbilidad + $discapacidad;
 
-$grupo_1       = ($aparentemente_sano*100)/$total;
-$grupo_2       = ($factor_riesgo*100)/$total;
-$grupo_3       = ($morbilidad*100)/$total;
-$grupo_4       = ($discapacidad*100)/$total;
+$grupo_1       = ($aparentemente_sano*100)/max($total, 1);
+$grupo_2       = ($factor_riesgo*100)/max($total, 1);
+$grupo_3       = ($morbilidad*100)/max($total, 1);
+$grupo_4       = ($discapacidad*100)/max($total, 1);
 
             ?>
 
@@ -329,117 +357,23 @@ $(function () {
             });
 
             <?php
-                $sql_t =" SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar ";
-                $sql_t.=" WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_t.=" AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_t = mysqli_query($link,$sql_t);
-                $row_t = mysqli_fetch_array($result_t);
-                $total = $row_t[0];
-
-                $sql_a ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_a.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_a.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='1' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_a = mysqli_query($link,$sql_a);
-                $row_a = mysqli_fetch_array($result_a);
-                $sedentarismo = $row_a[0];
-
-                $sql_b ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_b.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_b.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='2' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_b = mysqli_query($link,$sql_b);
-                $row_b = mysqli_fetch_array($result_b);
-                $consume_alcohol = $row_b[0];
-
-                $sql_c ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_c.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_c.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='3' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_c = mysqli_query($link,$sql_c);
-                $row_c = mysqli_fetch_array($result_c);
-                $fumar =$row_c[0];
-
-                $sql_d ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_d.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_d.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='4' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_d = mysqli_query($link,$sql_d);
-                $row_d = mysqli_fetch_array($result_d);
-                $drogas = $row_d[0];
-
-                $sql_e ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_e.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_e.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='5' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_e = mysqli_query($link,$sql_e);
-                $row_e = mysqli_fetch_array($result_e);
-                $promiscuidad = $row_e[0];
-
-                $sql_f ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_f.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_f.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='6' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_f = mysqli_query($link,$sql_f);
-                $row_f = mysqli_fetch_array($result_f);
-                $gaseosas = $row_f[0];
-
-                $sql_g ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_g.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_g.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='7' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_g = mysqli_query($link,$sql_g);
-                $row_g = mysqli_fetch_array($result_g);
-                $frituras =$row_g[0];
-
-                $sql_h ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_h.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_h.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='8' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_h = mysqli_query($link,$sql_h);
-                $row_h = mysqli_fetch_array($result_h);
-                $conservas = $row_h[0];
-
-                $sql_i ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_i.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_i.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='9' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_i = mysqli_query($link,$sql_i);
-                $row_i = mysqli_fetch_array($result_i);
-                $golosinas = $row_i[0];
-
-                $sql_j ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_j.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_j.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='10' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_j = mysqli_query($link,$sql_j);
-                $row_j = mysqli_fetch_array($result_j);
-                $sal = $row_j[0];
-
-                $sql_k ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_k.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_k.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='11' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_k = mysqli_query($link,$sql_k);
-                $row_k = mysqli_fetch_array($result_k);
-                $piezas =$row_k[0];
-
-                $sql_l ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_l.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_l.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='12' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_l = mysqli_query($link,$sql_l);
-                $row_l = mysqli_fetch_array($result_l);
-                $menor = $row_l[0];
-
-                $sql_m ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_m.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_m.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='13' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_m = mysqli_query($link,$sql_m);
-                $row_m = mysqli_fetch_array($result_m);
-                $embarazo = $row_m[0];
-
-                $sql_n ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_n.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_n.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='14' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_n = mysqli_query($link,$sql_n);
-                $row_n = mysqli_fetch_array($result_n);
-                $mayor = $row_n[0];
-
-                $sql_o ="  SELECT COUNT(integrante_factor_riesgo.idintegrante_factor_riesgo) FROM integrante_factor_riesgo, ubicacion_cf, carpeta_familiar  ";
-                $sql_o.="  WHERE integrante_factor_riesgo.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-                $sql_o.="  AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_factor_riesgo.idfactor_riesgo_cf='15' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_o = mysqli_query($link,$sql_o);
-                $row_o = mysqli_fetch_array($result_o);
-                $otros = $row_o[0];
+                /* Valores calculados al inicio; max(,1) evita dividir entre 0 si la red no tiene datos */
+                $total = max($fr_total, 1);
+                $sedentarismo    = $fr_cf[1];
+                $consume_alcohol = $fr_cf[2];
+                $fumar           = $fr_cf[3];
+                $drogas          = $fr_cf[4];
+                $promiscuidad    = $fr_cf[5];
+                $gaseosas        = $fr_cf[6];
+                $frituras        = $fr_cf[7];
+                $conservas       = $fr_cf[8];
+                $golosinas       = $fr_cf[9];
+                $sal             = $fr_cf[10];
+                $piezas          = $fr_cf[11];
+                $menor           = $fr_cf[12];
+                $embarazo        = $fr_cf[13];
+                $mayor           = $fr_cf[14];
+                $otros           = $fr_cf[15];
 
                 $sedentarismo_p    = ($sedentarismo*100)/$total;
                 $consume_alcohol_p = ($consume_alcohol*100)/$total;
@@ -606,146 +540,27 @@ $(function () {
                 });
             });
             <?php
-                $sql_t =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar   ";
-                $sql_t.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_t.=" AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_t = mysqli_query($link,$sql_t);
-                $row_t = mysqli_fetch_array($result_t);
-                $total = $row_t[0];
-
-                $sql_a =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_a.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_a.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='1' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_a = mysqli_query($link,$sql_a);
-                $row_a = mysqli_fetch_array($result_a);
-                $tuberculosis = $row_a[0];
-
-                $sql_b =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_b.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_b.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='2' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_b = mysqli_query($link,$sql_b);
-                $row_b = mysqli_fetch_array($result_b);
-                $sexual = $row_b[0];
-
-                $sql_c =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_c.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_c.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='3' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_c = mysqli_query($link,$sql_c);
-                $row_c = mysqli_fetch_array($result_c);
-                $malaria =$row_c[0];
-
-                $sql_d =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_d.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_d.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='4' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_d = mysqli_query($link,$sql_d);
-                $row_d = mysqli_fetch_array($result_d);
-                $lepra = $row_d[0];
-
-                $sql_e =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_e.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_e.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='5' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_e = mysqli_query($link,$sql_e);
-                $row_e = mysqli_fetch_array($result_e);
-                $leishmaniasis = $row_e[0];
-
-                $sql_f =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_f.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_f.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='6' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_f = mysqli_query($link,$sql_f);
-                $row_f = mysqli_fetch_array($result_f);
-                $chagas = $row_f[0];
-
-                $sql_g =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_g.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_g.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='7' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_g = mysqli_query($link,$sql_g);
-                $row_g = mysqli_fetch_array($result_g);
-                $hepatitis =$row_g[0];
-
-                $sql_h =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_h.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_h.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='8' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_h = mysqli_query($link,$sql_h);
-                $row_h = mysqli_fetch_array($result_h);
-                $cardiovascular = $row_h[0];
-
-                $sql_i =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_i.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_i.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='9' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_i = mysqli_query($link,$sql_i);
-                $row_i = mysqli_fetch_array($result_i);
-                $hipertension = $row_i[0];
-
-                $sql_j =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_j.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_j.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='10' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_j = mysqli_query($link,$sql_j);
-                $row_j = mysqli_fetch_array($result_j);
-                $diabetes = $row_j[0];
-
-                $sql_k =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_k.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_k.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='11' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_k = mysqli_query($link,$sql_k);
-                $row_k = mysqli_fetch_array($result_k);
-                $obesidad =$row_k[0];
-
-                $sql_l =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_l.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_l.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='12' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_l = mysqli_query($link,$sql_l);
-                $row_l = mysqli_fetch_array($result_l);
-                $renal = $row_l[0];
-
-                $sql_m =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_m.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_m.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='13' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_m = mysqli_query($link,$sql_m);
-                $row_m = mysqli_fetch_array($result_m);
-                $reumatica = $row_m[0];
-
-                $sql_n =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_n.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_n.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='14' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_n = mysqli_query($link,$sql_n);
-                $row_n = mysqli_fetch_array($result_n);
-                $pulmonar = $row_n[0];
-
-                $sql_o =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_o.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_o.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='15' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_o = mysqli_query($link,$sql_o);
-                $row_o = mysqli_fetch_array($result_o);
-                $autoinmune = $row_o[0];
-
-                $sql_p =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_p.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_p.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='16' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_p = mysqli_query($link,$sql_p);
-                $row_p = mysqli_fetch_array($result_p);
-                $hematologica = $row_p[0];
-
-                $sql_q =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_q.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_q.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='17' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_q = mysqli_query($link,$sql_q);
-                $row_q = mysqli_fetch_array($result_q);
-                $asma = $row_q[0];
-
-                $sql_r =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_r.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_r.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='18' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_r = mysqli_query($link,$sql_r);
-                $row_r = mysqli_fetch_array($result_r);
-                $cancer = $row_r[0];
-
-                $sql_s =" SELECT COUNT(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, ubicacion_cf, carpeta_familiar  ";
-                $sql_s.=" WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                $sql_s.=" AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.idmorbilidad_cf='19' AND ubicacion_cf.idred_salud='$idred_salud' ";
-                $result_s = mysqli_query($link,$sql_s);
-                $row_s = mysqli_fetch_array($result_s);
-                $otra = $row_s[0];
-
+                /* Valores calculados al inicio; max(,1) evita dividir entre 0 si la red no tiene datos */
+                $total = max($mb_total, 1);
+                $tuberculosis    = $mb_cf[1];
+                $sexual          = $mb_cf[2];
+                $malaria         = $mb_cf[3];
+                $lepra           = $mb_cf[4];
+                $leishmaniasis   = $mb_cf[5];
+                $chagas          = $mb_cf[6];
+                $hepatitis       = $mb_cf[7];
+                $cardiovascular  = $mb_cf[8];
+                $hipertension    = $mb_cf[9];
+                $diabetes        = $mb_cf[10];
+                $obesidad        = $mb_cf[11];
+                $renal           = $mb_cf[12];
+                $reumatica       = $mb_cf[13];
+                $pulmonar        = $mb_cf[14];
+                $autoinmune      = $mb_cf[15];
+                $hematologica    = $mb_cf[16];
+                $asma            = $mb_cf[17];
+                $cancer          = $mb_cf[18];
+                $otra            = $mb_cf[19];
 
                 $tuberculosis_p   = ($tuberculosis*100)/$total;
                 $sexual_p         = ($sexual*100)/$total;
@@ -820,7 +635,7 @@ $(function () {
 
 		</script>
 
-            <pre id="morbilidad" style="display:none">
+            <pre id="morbilidad" style="display:none">Browser Version	Total Market Share
             TUBERCULOSIS	    <?php echo $tuberculosis_p;?>%
             INFECCIÓN DE TRANSMISIÓN SEXUAL 	<?php echo $sexual_p;?>%
             MALARIA 	<?php echo $malaria_p;?>%
@@ -862,43 +677,13 @@ $(function () {
             text: 'Fuente: REGISTRO DE CARPETAS FAMILIARES - SISTEMA MEDI-SAFCI'
         },
         xAxis: {
-            categories: [
-
-                <?php 
-$numero = 0;
-$sql = " SELECT idtipo_discapacidad_cf, tipo_discapacidad_cf FROM tipo_discapacidad_cf ORDER BY idtipo_discapacidad_cf";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1]; ?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-            ],
+            categories: <?php echo json_encode(array_values($tipos_ds), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);?>,
             crosshair: true
         },
         yAxis: {
             min: 0,
             title: {
-                text: 'DISCAPACIDAD - NIVEL NACIONAL al <?php echo $f_emision;?>'
+                text: 'DISCAPACIDAD - RED DE SALUD al <?php echo $f_emision;?>'
             }
         },
         tooltip: {
@@ -915,82 +700,15 @@ Si no se encontraron resultados
                 borderWidth: 0
             }
         },
-        series: [
-
-
-            <?php 
-$numero2 = 0;
-$sql2 = " SELECT idnivel_discapacidad_cf, nivel_discapacidad_cf FROM nivel_discapacidad_cf ORDER BY idnivel_discapacidad_cf ";
-$result2 = mysqli_query($link,$sql2);
-$total2 = mysqli_num_rows($result2);
- if ($row2 = mysqli_fetch_array($result2)){
-mysqli_field_seek($result2,0);
-while ($field2 = mysqli_fetch_field($result2)){
-} do {
-	?>
-
-{ name: '<?php  echo $row2[1]; ?>',
-
-    data: [
-<?php 
-$numero3 = 0;
-$sql3 = " SELECT idtipo_discapacidad_cf, tipo_discapacidad_cf FROM tipo_discapacidad_cf ORDER BY idtipo_discapacidad_cf ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
-
-<?php
-$sql_a =" SELECT COUNT(integrante_discapacidad.idintegrante_discapacidad) FROM integrante_discapacidad, ubicacion_cf, carpeta_familiar ";
-$sql_a.=" WHERE integrante_discapacidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND ubicacion_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql_a.=" AND integrante_discapacidad.idtipo_discapacidad_cf='$row3[0]' AND integrante_discapacidad.idnivel_discapacidad_cf='$row2[0]' ";
-$sql_a.=" AND carpeta_familiar.estado='CONSOLIDADO' AND ubicacion_cf.idred_salud='$idred_salud'  ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
+        series: <?php
+$series_ds = array();
+foreach ($niveles_ds as $idn => $nivel) {
+    $data = array();
+    foreach ($tipos_ds as $idt => $tipo) { $data[] = isset($ds_cf[$idt][$idn]) ? $ds_cf[$idt][$idn] : 0; }
+    $series_ds[] = array('name' => $nivel, 'data' => $data);
+}
+echo json_encode($series_ds, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
 ?>
-<?php echo $row_a[0]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-
-
-        ]
-}
-
-<?php 
-$numero2++;
-if ($numero2 == $total2) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row2 = mysqli_fetch_array($result2));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-    
-    ]
     });
 });
 		</script>

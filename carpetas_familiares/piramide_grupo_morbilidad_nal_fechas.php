@@ -1,61 +1,18 @@
 <?php include("../cabf.php");?>
 <?php include("../inc.config.php");?>
+<?php include("detalle_fecha_comun.php");   /* criterio único: personas distintas y fecha del registro de salud */?>
 <?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram	    = date("Ymd");
 $fecha 		    = date("Y-m-d");
 $gestion        = date("Y");
 
-$inicio = isset($_GET['inicio']) ? mysqli_real_escape_string($link, $_GET['inicio']) : '';
-$finalizacion = isset($_GET['finalizacion']) ? mysqli_real_escape_string($link, $_GET['finalizacion']) : '';
-
-$fecha_i = explode('-',$inicio);
-$f_inicio = $fecha_i[2].'/'.$fecha_i[1].'/'.$fecha_i[0];
-
-$fecha_f = explode('-',$finalizacion);
-$f_finalizacion = $fecha_f[2].'/'.$fecha_f[1].'/'.$fecha_f[0];
 
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
-$sqlav = " SELECT count(integrante_morbilidad.idintegrante_morbilidad) FROM integrante_morbilidad, carpeta_familiar  ";
-$sqlav.= " WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sqlav.= " AND carpeta_familiar.estado='CONSOLIDADO' AND integrante_morbilidad.fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-$resultav = mysqli_query($link,$sqlav);
-$rowav = mysqli_fetch_array($resultav);
-
-$regulador = $rowav[0]/10;
-
-
-/* Grupos etáreos (una sola vez) */
-$grupos = array();
-$result_ge = mysqli_query($link, " SELECT idgrupo_etareo_cf, grupo_etareo_cf FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ");
-while ($row_ge = mysqli_fetch_assoc($result_ge)) {
-    $grupos[] = $row_ge;
-}
-
-/* UNA sola consulta agregada por grupo etáreo y género (antes: una consulta por cada
-   grupo y género). Mismos filtros que la versión anterior. */
-$sql_conteo = " SELECT integrante_cf.idgrupo_etareo_cf, SUM(nombre.idgenero = 2) AS masculino, SUM(nombre.idgenero = 1) AS femenino FROM integrante_morbilidad, integrante_cf, nombre  ";
-$sql_conteo.= " WHERE integrante_cf.idnombre=nombre.idnombre AND integrante_morbilidad.idintegrante_cf=integrante_cf.idintegrante_cf ";
-$sql_conteo.= " AND integrante_cf.estado='CONSOLIDADO' AND integrante_morbilidad.fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-$sql_conteo.= " GROUP BY integrante_cf.idgrupo_etareo_cf ";
-$result_conteo = mysqli_query($link, $sql_conteo);
-$conteos = array();
-while ($row_c = mysqli_fetch_assoc($result_conteo)) {
-    $conteos[$row_c['idgrupo_etareo_cf']] = $row_c;
-}
-
-/* Arreglos para el gráfico */
-$categorias = array();
-$data_masc  = array();
-$data_fem   = array();
-foreach ($grupos as $g) {
-    $c = isset($conteos[$g['idgrupo_etareo_cf']]) ? $conteos[$g['idgrupo_etareo_cf']] : null;
-    $categorias[] = $g['grupo_etareo_cf'];
-    $data_masc[]  = -1 * (int)($c ? $c['masculino'] : 0);
-    $data_fem[]   = (int)($c ? $c['femenino'] : 0);
-}
+/* Personas por grupo etáreo y género (detalle_fecha_comun.php) */
+list($categorias, $data_masc, $data_fem, $regulador) = piramide_fecha($link, 'integrante_morbilidad', '');
 ?>
 
 <!DOCTYPE HTML>
@@ -79,7 +36,7 @@ $(function () {
             text: 'PIRÁMIDE GRUPO III - MORBILIDAD - NACIONAL'
         },
         subtitle: {
-            text: 'Fuente: Sistema Medi-Safci al <?php echo $f_emision;?>'
+            text: 'Fuente: Sistema Medi-Safci del <?php echo $f_inicio;?> al <?php echo $f_finalizacion;?>'
         },
         xAxis: [{
             categories: categories,

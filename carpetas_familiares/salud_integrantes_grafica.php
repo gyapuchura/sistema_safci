@@ -83,12 +83,14 @@ function porcentaje($n, $total) {
 ?>
 <!-- PANTALLA DE CARGA END -->
 <?php
-/* 1) Todas las personas de cada tabla y de cada factor / morbilidad / tipo-nivel: UNA consulta */
+/* 1) Todas las personas de cada tabla y de cada factor / morbilidad / tipo-nivel: UNA consulta.
+   Los factores de riesgo usan el índice idx_ifr_factor_integrante (paso 10 de
+   base_datos/indices_optimizacion_reportes.sql); sin él la página funciona, pero más lenta */
 $sql = " SELECT 'G' AS t, 1 AS k, COUNT(DISTINCT idintegrante_cf) AS n FROM integrante_ap_sano
          UNION ALL SELECT 'G', 2, COUNT(DISTINCT idintegrante_cf) FROM integrante_factor_riesgo
          UNION ALL SELECT 'G', 3, COUNT(DISTINCT idintegrante_cf) FROM integrante_morbilidad
          UNION ALL SELECT 'G', 4, COUNT(DISTINCT idintegrante_cf) FROM integrante_discapacidad
-         UNION ALL SELECT 'FR', k, COUNT(*) FROM (SELECT DISTINCT idfactor_riesgo_cf AS k, idintegrante_cf FROM integrante_factor_riesgo) d GROUP BY k
+         UNION ALL SELECT 'FR', idfactor_riesgo_cf, COUNT(DISTINCT idintegrante_cf) FROM integrante_factor_riesgo GROUP BY idfactor_riesgo_cf
          UNION ALL SELECT 'MO', k, COUNT(*) FROM (SELECT DISTINCT idmorbilidad_cf AS k, idintegrante_cf FROM integrante_morbilidad) d GROUP BY k
          UNION ALL SELECT 'DI', k, COUNT(*) FROM (SELECT DISTINCT idnivel_discapacidad_cf * 1000 + idtipo_discapacidad_cf AS k, idintegrante_cf FROM integrante_discapacidad) d GROUP BY k ";
 $result = mysqli_query($link, $sql);
@@ -113,7 +115,7 @@ while ($row = mysqli_fetch_row($result)) {
 /* 3) Registros de salud de esas personas (por bloques) y se restan sus personas distintas */
 $descontar = array();   // clave => array(idintegrante_cf => 1)
 $grupo_de  = array('AS' => 'G1', 'FR' => 'G2', 'MO' => 'G3', 'DI' => 'G4');
-foreach (array_chunk($no_cumplen, 5000) as $bloque) {
+foreach (array_chunk($no_cumplen, 20000) as $bloque) {
     $in  = implode(',', $bloque);
     $sql = " SELECT 'AS' AS t, 0 AS k, idintegrante_cf FROM integrante_ap_sano WHERE idintegrante_cf IN ($in)
              UNION ALL SELECT 'FR', idfactor_riesgo_cf, idintegrante_cf FROM integrante_factor_riesgo WHERE idintegrante_cf IN ($in)
@@ -207,11 +209,12 @@ $morbilidades = array(
     18 => array('CÁNCER', 'CÁNCER'),
     19 => array('OTRAS ENFERMEDADES CRONICAS', 'OTRAS ENFERMEDADES (DESCRIBIR)'),
 );
+/* Último valor de cada fila = URL del enlace VER MAPA (reemplazar '#' por la página del mapa) */
 $grupos_salud = array(
-    1 => array('GRUPO I  APARENTEMENTE SANOS',   'APARENTEMENTE SANOS',    $aparentemente_sano, 'aparentemente_sanos_deptos.php', 'aparentemente_sanos_redes.php', 'piramide_aparentemente_sanos_nal.php'),
-    2 => array('GRUPO II  FACTORES DE RIESGO',   'CON FACTORES DE RIESGO', $factor_riesgo,      'grupo_riesgo_deptos.php',        'grupo_riesgo_redes.php',        'piramide_grupo_riesgo_nal.php'),
-    3 => array('GRUPO III  MORBILIDAD',          'CON MORBILIDAD',         $morbilidad,         'grupo_morbilidad_deptos.php',    'grupo_morbilidad_redes.php',    'piramide_grupo_morbilidad_nal.php'),
-    4 => array('GRUPO IV  DISCAPACIDAD',         'CON DISCAPACIDAD',       $discapacidad,       'grupo_discapacidad_deptos.php',  'grupo_discapacidad_redes.php',  'piramide_grupo_discapacidad_nal.php'),
+    1 => array('GRUPO I  APARENTEMENTE SANOS',   'APARENTEMENTE SANOS',    $aparentemente_sano, 'aparentemente_sanos_deptos.php', 'aparentemente_sanos_redes.php', 'piramide_aparentemente_sanos_nal.php', 'mapa_ap_sanos.php'),
+    2 => array('GRUPO II  FACTORES DE RIESGO',   'CON FACTORES DE RIESGO', $factor_riesgo,      'grupo_riesgo_deptos.php',        'grupo_riesgo_redes.php',        'piramide_grupo_riesgo_nal.php', 'mapa_grupo_riesgo.php'),
+    3 => array('GRUPO III  MORBILIDAD',          'CON MORBILIDAD',         $morbilidad,         'grupo_morbilidad_deptos.php',    'grupo_morbilidad_redes.php',    'piramide_grupo_morbilidad_nal.php', 'mapa_grupo_morbilidad.php'),
+    4 => array('GRUPO IV  DISCAPACIDAD',         'CON DISCAPACIDAD',       $discapacidad,       'grupo_discapacidad_deptos.php',  'grupo_discapacidad_redes.php',  'piramide_grupo_discapacidad_nal.php', 'mapa_grupo_discapacidad.php'),
 );
 
 /* ---------- Datos para los gráficos (porcentajes) ---------- */
@@ -306,6 +309,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
             <td width="100" style="<?php echo $estilo_th; ?>">DEPARTAMENTOS</td>
             <td width="100" style="<?php echo $estilo_th; ?>">REDES DE SALUD</td>
             <td width="100" style="<?php echo $estilo_th; ?>">ETÁREO</td>
+            <td width="100" style="<?php echo $estilo_th; ?>">VER MAPA</td>
         </tr>
 <?php foreach ($grupos_salud as $n => $g) { ?>
         <tr>
@@ -315,6 +319,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
             <?php echo celda_enlace($g[3], 'DEPARTAMENTOS', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
             <?php echo celda_enlace($g[4], 'REDES DE SALUD', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
             <?php echo celda_enlace($g[5], 'VER PIRAMIDE', 'width=800,height=800,scrollbars=YES,top=60,left=500'); ?>
+            <?php echo celda_enlace($g[6], 'VER MAPA', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
         </tr>
 <?php } ?>
     </tbody>
@@ -328,7 +333,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
 
 <div id="grupo_riesgo" style="min-width: 310px; height: 400px; margin: 0 auto"></div>
 
-<table width="750" border="1" align="center" cellspacing="0">
+<table width="850" border="1" align="center" cellspacing="0">
     <tbody>
         <tr>
             <td width="37" style="<?php echo $estilo_th; ?>">N°</td>
@@ -337,6 +342,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
             <td width="106" style="<?php echo $estilo_th; ?>">DEPARTAMENTOS</td>
             <td width="106" style="<?php echo $estilo_th; ?>">REDES DE SALUD</td>
             <td width="106" style="<?php echo $estilo_th; ?>">PIRAMIDE</td>
+            <td width="106" style="<?php echo $estilo_th; ?>">VER MAPA</td>
         </tr>
 <?php foreach ($factores as $id => $f) { ?>
         <tr>
@@ -346,6 +352,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
             <?php echo celda_enlace('factores_riesgo_deptos.php?idfactor_riesgo_cf=' . $id, 'DEPARTAMENTOS', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
             <?php echo celda_enlace('factores_riesgo_redes.php?idfactor_riesgo_cf=' . $id, 'REDES DE SALUD', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
             <?php echo celda_enlace('piramide_factores_riesgo_nal.php?idfactor_riesgo_cf=' . $id, 'VER PIRAMIDE', 'width=800,height=800,scrollbars=YES,top=60,left=500'); ?>
+            <?php echo celda_enlace('mapa_factores_riesgo.php?idfactor_riesgo_cf=' . $id, 'VER MAPA', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
         </tr>
 <?php } ?>
     </tbody>
@@ -359,7 +366,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
 
 <div id="grupo_morbilidad" style="min-width: 310px; height: 400px; margin: 0 auto"></div>
 
-<table width="750" border="1" align="center" cellspacing="0">
+<table width="850" border="1" align="center" cellspacing="0">
     <tbody>
         <tr>
             <td width="37" style="<?php echo $estilo_th; ?>">N°</td>
@@ -368,6 +375,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
             <td width="106" style="<?php echo $estilo_th; ?>">DEPARTAMENTOS</td>
             <td width="106" style="<?php echo $estilo_th; ?>">REDES DE SALUD</td>
             <td width="106" style="<?php echo $estilo_th; ?>">PIRAMIDE</td>
+            <td width="106" style="<?php echo $estilo_th; ?>">VER MAPA</td>
         </tr>
 <?php foreach ($morbilidades as $id => $m) { ?>
         <tr>
@@ -377,6 +385,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
             <?php echo celda_enlace('morbilidad_cf_deptos.php?idmorbilidad_cf=' . $id, 'DEPARTAMENTOS', 'width=1000,height=900,scrollbars=YES,top=60,left=600'); ?>
             <?php echo celda_enlace('morbilidad_cf_redes.php?idmorbilidad_cf=' . $id, 'REDES DE SALUD', 'width=1000,height=900,scrollbars=YES,top=60,left=600'); ?>
             <?php echo celda_enlace('piramide_morbilidad_nal.php?idmorbilidad_cf=' . $id, 'VER PIRAMIDE', 'width=800,height=800,scrollbars=YES,top=60,left=600'); ?>
+            <?php echo celda_enlace('mapa_morbilidad.php?idmorbilidad_cf=' . $id, 'VER MAPA', 'width=1000,height=900,scrollbars=YES,top=60,left=600'); ?>
         </tr>
 <?php } ?>
     </tbody>
@@ -445,6 +454,8 @@ $(function () {
                                 <a href="discapacidad_cf_deptos.php?idnivel_discapacidad_cf=<?php echo $idn; ?>&idtipo_discapacidad_cf=<?php echo $idt; ?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=900,height=900,scrollbars=YES,top=50,left=200'); return false;"><?php if ($n > 0) { echo $n; } ?></a>
                                 </br>
                                 <a href="piramide_discapacidad_nal.php?idnivel_discapacidad_cf=<?php echo $idn; ?>&idtipo_discapacidad_cf=<?php echo $idt; ?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=800,height=650,scrollbars=YES,top=60,left=600'); return false;">ETÁREO</a>
+                                </br>
+                                <a href="mapa_discapacidad.php?idnivel_discapacidad_cf=<?php echo $idn; ?>&idtipo_discapacidad_cf=<?php echo $idt; ?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1000,height=900,scrollbars=YES,top=60,left=600'); return false;">VER MAPA</a>
                                 </span>
                             </td>
 <?php } ?>

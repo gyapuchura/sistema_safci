@@ -6,8 +6,12 @@ $fecha_ram				= date("Ymd");
 $fecha 					= date("Y-m-d");
 $gestion                = date("Y");
 
-$inicio = $_GET['inicio'];
-$finalizacion = $_GET['finalizacion'];
+/* Solo se aceptan fechas AAAA-MM-DD (evita inyeccion SQL) */
+$inicio       = isset($_GET['inicio']) && is_string($_GET['inicio']) ? $_GET['inicio'] : '';
+$finalizacion = isset($_GET['finalizacion']) && is_string($_GET['finalizacion']) ? $_GET['finalizacion'] : '';
+if (!preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $inicio) || !preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $finalizacion)) {
+    exit('Rango de fechas no v&aacute;lido.');
+}
 
 $fecha_i = explode('-',$inicio);
 $f_inicio = $fecha_i[2].'/'.$fecha_i[1].'/'.$fecha_i[0];
@@ -79,6 +83,40 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
     flush();
 ?>
 <!-- PANTALLA DE CARGA END -->
+<?php
+/* OPTIMIZACION: antes la pagina ejecutaba ~90 consultas (una por cada grupo, factor de riesgo, morbilidad
+   y celda de discapacidad, estas ultimas dos veces). Ahora es UNA consulta por tabla.
+   CRITERIO (igual que salud_integrantes_grafica.php): PERSONAS distintas, integrante y carpeta CONSOLIDADO;
+   la fecha es la de registro del dato de salud, como antes. Con un rango que abarca todo, las cifras son
+   las mismas del reporte nacional.
+   COMO FUNCIONA: por cada persona se arma una mascara con un bit por cada item que tiene (BIT_OR); luego se
+   cuentan las personas por mascara. Devuelve array(total de personas, array(item => personas)). */
+function personas_por_item($link, $tabla, $item, $inicio, $finalizacion) {
+    $total = 0; $por_item = array();
+    $sql = " SELECT p.m, COUNT(*) FROM
+             ( SELECT idintegrante_cf, BIT_OR(1 << ($item)) AS m FROM $tabla
+               WHERE fecha_registro BETWEEN '$inicio' AND '$finalizacion' GROUP BY idintegrante_cf ) p
+             JOIN integrante_cf i ON i.idintegrante_cf = p.idintegrante_cf
+             JOIN carpeta_familiar c ON c.idcarpeta_familiar = i.idcarpeta_familiar
+             WHERE i.estado = 'CONSOLIDADO' AND c.estado = 'CONSOLIDADO' GROUP BY p.m ";
+    $res = mysqli_query($link, $sql);
+    while ($res && ($r = mysqli_fetch_row($res))) {
+        $mascara = (int)$r[0];
+        $total += (int)$r[1];
+        for ($bit = 0; $mascara > 0; $bit++, $mascara >>= 1) {
+            if ($mascara & 1) { $por_item[$bit] = (isset($por_item[$bit]) ? $por_item[$bit] : 0) + (int)$r[1]; }
+        }
+    }
+    return array($total, $por_item);
+}
+list($aparentemente_sano, $x) = personas_por_item($link, 'integrante_ap_sano', '0', $inicio, $finalizacion);
+list($fr_total, $x) = personas_por_item($link, 'integrante_factor_riesgo', 'idfactor_riesgo_cf', $inicio, $finalizacion);
+$fr_cf = $x + array_fill(1, 15, 0);
+list($mb_total, $x) = personas_por_item($link, 'integrante_morbilidad', 'idmorbilidad_cf', $inicio, $finalizacion);
+$mb_cf = $x + array_fill(1, 19, 0);
+/* discapacidad: un bit por cada combinacion de tipo y nivel (tipo * 8 + nivel) */
+list($ds_total, $ds_cf) = personas_por_item($link, 'integrante_discapacidad', 'idtipo_discapacidad_cf * 8 + idnivel_discapacidad_cf', $inicio, $finalizacion);
+?>
 		<style type="text/css">
 ${demo.css}
 		</style>
@@ -154,35 +192,17 @@ $(function () {
 
             <?php
 
-$sql_a =" SELECT COUNT(idintegrante_ap_sano) FROM integrante_ap_sano WHERE fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-$sql_a.="  ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-$aparentemente_sano = $row_a[0];
-
-$sql_b =" SELECT idintegrante_cf FROM integrante_factor_riesgo WHERE fecha_registro BETWEEN '$inicio' AND '$finalizacion' GROUP BY idintegrante_cf ";
-$sql_b.="  ";
-$result_b = mysqli_query($link,$sql_b);
-$factor_riesgo = mysqli_num_rows($result_b);
-
-$sql_c =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-$sql_c.="  ";
-$result_c = mysqli_query($link,$sql_c);
-$row_c = mysqli_fetch_array($result_c);
-$morbilidad =$row_c[0];
-
-$sql_d =" SELECT COUNT(idintegrante_discapacidad) FROM integrante_discapacidad WHERE fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-$sql_d.="  ";
-$result_d = mysqli_query($link,$sql_d);
-$row_d = mysqli_fetch_array($result_d);
-$discapacidad = $row_d[0];
+/* Valores calculados al inicio */
+$factor_riesgo = $fr_total;
+$morbilidad    = $mb_total;
+$discapacidad  = $ds_total;
 
 $total = $aparentemente_sano + $factor_riesgo + $morbilidad + $discapacidad;
 
-$grupo_1       = ($aparentemente_sano*100)/$total;
-$grupo_2       = ($factor_riesgo*100)/$total;
-$grupo_3       = ($morbilidad*100)/$total;
-$grupo_4       = ($discapacidad*100)/$total;
+$grupo_1       = ($aparentemente_sano*100)/max($total, 1);
+$grupo_2       = ($factor_riesgo*100)/max($total, 1);
+$grupo_3       = ($morbilidad*100)/max($total, 1);
+$grupo_4       = ($discapacidad*100)/max($total, 1);
 
             ?>
 
@@ -393,101 +413,23 @@ $(function () {
             });
 
             <?php
-                $sql_t =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_t.="  ";
-                $result_t = mysqli_query($link,$sql_t);
-                $row_t = mysqli_fetch_array($result_t);
-                $total = $row_t[0];
-
-                $sql_a =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='1' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_a.="  ";
-                $result_a = mysqli_query($link,$sql_a);
-                $row_a = mysqli_fetch_array($result_a);
-                $sedentarismo = $row_a[0];
-
-                $sql_b =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='2' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_b.="  ";
-                $result_b = mysqli_query($link,$sql_b);
-                $row_b = mysqli_fetch_array($result_b);
-                $consume_alcohol = $row_b[0];
-
-                $sql_c =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='3' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_c.="  ";
-                $result_c = mysqli_query($link,$sql_c);
-                $row_c = mysqli_fetch_array($result_c);
-                $fumar =$row_c[0];
-
-                $sql_d =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='4' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_d.="  ";
-                $result_d = mysqli_query($link,$sql_d);
-                $row_d = mysqli_fetch_array($result_d);
-                $drogas = $row_d[0];
-
-                $sql_e =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='5' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_e.="  ";
-                $result_e = mysqli_query($link,$sql_e);
-                $row_e = mysqli_fetch_array($result_e);
-                $promiscuidad = $row_e[0];
-
-                $sql_f =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='6' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_f.="  ";
-                $result_f = mysqli_query($link,$sql_f);
-                $row_f = mysqli_fetch_array($result_f);
-                $gaseosas = $row_f[0];
-
-                $sql_g =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='7' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_g.="  ";
-                $result_g = mysqli_query($link,$sql_g);
-                $row_g = mysqli_fetch_array($result_g);
-                $frituras =$row_g[0];
-
-                $sql_h =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='8' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_h.="  ";
-                $result_h = mysqli_query($link,$sql_h);
-                $row_h = mysqli_fetch_array($result_h);
-                $conservas = $row_h[0];
-
-                $sql_i =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='9' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_i.="  ";
-                $result_i = mysqli_query($link,$sql_i);
-                $row_i = mysqli_fetch_array($result_i);
-                $golosinas = $row_i[0];
-
-                $sql_j =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='10' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_j.="  ";
-                $result_j = mysqli_query($link,$sql_j);
-                $row_j = mysqli_fetch_array($result_j);
-                $sal = $row_j[0];
-
-                $sql_k =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='11' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_k.="  ";
-                $result_k = mysqli_query($link,$sql_k);
-                $row_k = mysqli_fetch_array($result_k);
-                $piezas =$row_k[0];
-
-                $sql_l =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='12' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_l.="  ";
-                $result_l = mysqli_query($link,$sql_l);
-                $row_l = mysqli_fetch_array($result_l);
-                $menor = $row_l[0];
-
-                $sql_m =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='13' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_m.="  ";
-                $result_m = mysqli_query($link,$sql_m);
-                $row_m = mysqli_fetch_array($result_m);
-                $embarazo = $row_m[0];
-
-                $sql_n =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='14' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_n.="  ";
-                $result_n = mysqli_query($link,$sql_n);
-                $row_n = mysqli_fetch_array($result_n);
-                $mayor = $row_n[0];
-
-                $sql_o =" SELECT COUNT(idintegrante_factor_riesgo) FROM integrante_factor_riesgo WHERE idfactor_riesgo_cf='15' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_o.="  ";
-                $result_o = mysqli_query($link,$sql_o);
-                $row_o = mysqli_fetch_array($result_o);
-                $otros = $row_o[0];
+                /* Valores calculados al inicio; max(,1) evita dividir entre 0 si no hay datos en el rango */
+                $total = max($fr_total, 1);
+                $sedentarismo    = $fr_cf[1];
+                $consume_alcohol = $fr_cf[2];
+                $fumar           = $fr_cf[3];
+                $drogas          = $fr_cf[4];
+                $promiscuidad    = $fr_cf[5];
+                $gaseosas        = $fr_cf[6];
+                $frituras        = $fr_cf[7];
+                $conservas       = $fr_cf[8];
+                $golosinas       = $fr_cf[9];
+                $sal             = $fr_cf[10];
+                $piezas          = $fr_cf[11];
+                $menor           = $fr_cf[12];
+                $embarazo        = $fr_cf[13];
+                $mayor           = $fr_cf[14];
+                $otros           = $fr_cf[15];
 
                 $sedentarismo_p    = ($sedentarismo*100)/$total;
                 $consume_alcohol_p = ($consume_alcohol*100)/$total;
@@ -897,126 +839,27 @@ $(function () {
                 });
             });
             <?php
-                $sql_t =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-                $sql_t.="  ";
-                $result_t = mysqli_query($link,$sql_t);
-                $row_t = mysqli_fetch_array($result_t);
-                $total = $row_t[0];
-
-                $sql_a =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='1' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_a.="  ";
-                $result_a = mysqli_query($link,$sql_a);
-                $row_a = mysqli_fetch_array($result_a);
-                $tuberculosis = $row_a[0];
-
-                $sql_b =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='2' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_b.="  ";
-                $result_b = mysqli_query($link,$sql_b);
-                $row_b = mysqli_fetch_array($result_b);
-                $sexual = $row_b[0];
-
-                $sql_c =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='3' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_c.="  ";
-                $result_c = mysqli_query($link,$sql_c);
-                $row_c = mysqli_fetch_array($result_c);
-                $malaria =$row_c[0];
-
-                $sql_d =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='4' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_d.="  ";
-                $result_d = mysqli_query($link,$sql_d);
-                $row_d = mysqli_fetch_array($result_d);
-                $lepra = $row_d[0];
-
-                $sql_e =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='5' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_e.="  ";
-                $result_e = mysqli_query($link,$sql_e);
-                $row_e = mysqli_fetch_array($result_e);
-                $leishmaniasis = $row_e[0];
-
-                $sql_f =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='6' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_f.="  ";
-                $result_f = mysqli_query($link,$sql_f);
-                $row_f = mysqli_fetch_array($result_f);
-                $chagas = $row_f[0];
-
-                $sql_g =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='7' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_g.="  ";
-                $result_g = mysqli_query($link,$sql_g);
-                $row_g = mysqli_fetch_array($result_g);
-                $hepatitis =$row_g[0];
-
-                $sql_h =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='8' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_h.="  ";
-                $result_h = mysqli_query($link,$sql_h);
-                $row_h = mysqli_fetch_array($result_h);
-                $cardiovascular = $row_h[0];
-
-                $sql_i =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='9' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_i.="  ";
-                $result_i = mysqli_query($link,$sql_i);
-                $row_i = mysqli_fetch_array($result_i);
-                $hipertension = $row_i[0];
-
-                $sql_j =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='10' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_j.="  ";
-                $result_j = mysqli_query($link,$sql_j);
-                $row_j = mysqli_fetch_array($result_j);
-                $diabetes = $row_j[0];
-
-                $sql_k =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='11' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_k.="  ";
-                $result_k = mysqli_query($link,$sql_k);
-                $row_k = mysqli_fetch_array($result_k);
-                $obesidad =$row_k[0];
-
-                $sql_l =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='12' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_l.="  ";
-                $result_l = mysqli_query($link,$sql_l);
-                $row_l = mysqli_fetch_array($result_l);
-                $renal = $row_l[0];
-
-                $sql_m =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='13' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_m.="  ";
-                $result_m = mysqli_query($link,$sql_m);
-                $row_m = mysqli_fetch_array($result_m);
-                $reumatica = $row_m[0];
-
-                $sql_n =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='14' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_n.="  ";
-                $result_n = mysqli_query($link,$sql_n);
-                $row_n = mysqli_fetch_array($result_n);
-                $pulmonar = $row_n[0];
-
-                $sql_o =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='15' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_o.="  ";
-                $result_o = mysqli_query($link,$sql_o);
-                $row_o = mysqli_fetch_array($result_o);
-                $autoinmune = $row_o[0];
-
-                $sql_p =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='16' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_p.="  ";
-                $result_p = mysqli_query($link,$sql_p);
-                $row_p = mysqli_fetch_array($result_p);
-                $hematologica = $row_p[0];
-
-                $sql_q =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='17' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_q.="  ";
-                $result_q = mysqli_query($link,$sql_q);
-                $row_q = mysqli_fetch_array($result_q);
-                $asma = $row_q[0];
-
-                $sql_r =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='18' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_r.="  ";
-                $result_r = mysqli_query($link,$sql_r);
-                $row_r = mysqli_fetch_array($result_r);
-                $cancer = $row_r[0];
-
-                $sql_s =" SELECT COUNT(idintegrante_morbilidad) FROM integrante_morbilidad WHERE idmorbilidad_cf='19' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-                $sql_s.="  ";
-                $result_s = mysqli_query($link,$sql_s);
-                $row_s = mysqli_fetch_array($result_s);
-                $otra = $row_s[0];
-
+                /* Valores calculados al inicio; max(,1) evita dividir entre 0 si no hay datos en el rango */
+                $total = max($mb_total, 1);
+                $tuberculosis    = $mb_cf[1];
+                $sexual          = $mb_cf[2];
+                $malaria         = $mb_cf[3];
+                $lepra           = $mb_cf[4];
+                $leishmaniasis   = $mb_cf[5];
+                $chagas          = $mb_cf[6];
+                $hepatitis       = $mb_cf[7];
+                $cardiovascular  = $mb_cf[8];
+                $hipertension    = $mb_cf[9];
+                $diabetes        = $mb_cf[10];
+                $obesidad        = $mb_cf[11];
+                $renal           = $mb_cf[12];
+                $reumatica       = $mb_cf[13];
+                $pulmonar        = $mb_cf[14];
+                $autoinmune      = $mb_cf[15];
+                $hematologica    = $mb_cf[16];
+                $asma            = $mb_cf[17];
+                $cancer          = $mb_cf[18];
+                $otra            = $mb_cf[19];
 
                 $tuberculosis_p   = ($tuberculosis*100)/$total;
                 $sexual_p         = ($sexual*100)/$total;
@@ -1091,7 +934,7 @@ $(function () {
 
 		</script>
 
-            <pre id="morbilidad" style="display:none">
+            <pre id="morbilidad" style="display:none">Browser Version	Total Market Share
             TUBERCULOSIS	    <?php echo $tuberculosis_p;?>%
             INFECCIÓN DE TRANSMISIÓN SEXUAL 	<?php echo $sexual_p;?>%
             MALARIA 	<?php echo $malaria_p;?>%
@@ -1517,9 +1360,8 @@ while ($field3 = mysqli_fetch_field($result3)){
 	?>
 
 <?php
-$sql_a =" SELECT COUNT(idintegrante_discapacidad) FROM integrante_discapacidad WHERE idtipo_discapacidad_cf='$row3[0]' AND idnivel_discapacidad_cf='$row2[0]' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
+$bit_ds = $row3[0] * 8 + $row2[0];
+$row_a = array(isset($ds_cf[$bit_ds]) ? $ds_cf[$bit_ds] : 0);   // calculado al inicio
 ?>
 <?php echo $row_a[0]; ?>
 <?php 
@@ -1610,11 +1452,8 @@ while ($field3 = mysqli_fetch_field($result3)){
             <td width="138 ">              
               <span style="font-family: Arial; font-size: 12px;">
         <?php
-        $sql_a = " SELECT COUNT(integrante_discapacidad.idintegrante_discapacidad) FROM integrante_discapacidad, carpeta_familiar ";
-        $sql_a.= " WHERE integrante_discapacidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO'  ";
-        $sql_a.= " AND integrante_discapacidad.idtipo_discapacidad_cf='$row3[0]' AND integrante_discapacidad.idnivel_discapacidad_cf='$row2[0]' AND integrante_discapacidad.fecha_registro BETWEEN '$inicio' AND '$finalizacion'";
-        $result_a = mysqli_query($link,$sql_a);
-        $row_a = mysqli_fetch_array($result_a);
+        $bit_ds = $row3[0] * 8 + $row2[0];
+        $row_a = array(isset($ds_cf[$bit_ds]) ? $ds_cf[$bit_ds] : 0);   // calculado al inicio
         ?>
         <?php echo $row3[1]; ?>
 				<?php echo ":";?> 

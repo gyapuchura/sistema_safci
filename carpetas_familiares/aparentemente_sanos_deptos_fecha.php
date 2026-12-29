@@ -1,19 +1,15 @@
 <?php  include("../cabf.php");?>
 <?php  include("../inc.config.php");?>
+<?php include("detalle_fecha_comun.php");   /* criterio único: personas distintas y fecha del registro de salud */?>
 <?php 
 date_default_timezone_set('America/La_Paz');
 $fecha_ram				= date("Ymd");
 $fecha 					= date("Y-m-d");
 $gestion                = date("Y");
 
-$inicio = $_GET['inicio'];
-$finalizacion = $_GET['finalizacion'];
 
-$fecha_i = explode('-',$inicio);
-$f_inicio = $fecha_i[2].'/'.$fecha_i[1].'/'.$fecha_i[0];
-
-$fecha_f = explode('-',$finalizacion);
-$f_finalizacion = $fecha_f[2].'/'.$fecha_f[1].'/'.$fecha_f[0];
+/* Personas por departamento (detalle_fecha_comun.php) */
+list($deptos, $totales) = deptos_fecha($link, 'integrante_ap_sano', '', false);
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -38,41 +34,7 @@ $(function () {
             text: 'Fuente: REGISTRO SISTEMA MEDI-SAFCI del <?php echo $f_inicio;?> al <?php echo $f_finalizacion;?>'
         },
         xAxis: {
-            categories: [
-
-                <?php 
-$numero = 0;
-$sql = " SELECT d.iddepartamento, d.departamento, COUNT(i.idintegrante_ap_sano) as total  ";
-$sql.= " FROM integrante_ap_sano i, departamento d, carpeta_familiar c ";
-$sql.= " WHERE d.iddepartamento=c.iddepartamento AND i.idcarpeta_familiar=c.idcarpeta_familiar ";
-$sql.= " AND c.estado='CONSOLIDADO' AND carpeta_familiar.fecha_registro BETWEEN '$inicio' AND '$finalizacion' GROUP BY d.iddepartamento ORDER BY total DESC ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
- '<?php  echo $row[1];?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-            ],
+            categories: <?php echo json_encode($deptos, JSON_UNESCAPED_UNICODE);?>,
             crosshair: true
         },
         yAxis: {
@@ -102,36 +64,8 @@ Si no se encontraron resultados
 
 { name: 'Aparentemente Sanos',
 
-    data: [
-<?php 
-$numero3 = 0;
-$sql3 = " SELECT d.iddepartamento, d.departamento, COUNT(i.idintegrante_ap_sano) as total  ";
-$sql3.= " FROM integrante_ap_sano i, departamento d, carpeta_familiar c ";
-$sql3.= " WHERE d.iddepartamento=c.iddepartamento AND i.idcarpeta_familiar=c.idcarpeta_familiar ";
-$sql3.= " AND c.estado='CONSOLIDADO' AND carpeta_familiar.fecha_registro BETWEEN '$inicio' AND '$finalizacion' GROUP BY d.iddepartamento ORDER BY total DESC ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
- 
-<?php echo $row3[2]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-}
-?>
+    data: <?php echo json_encode($totales);?>
 
-        ]
 }
   
     ]
