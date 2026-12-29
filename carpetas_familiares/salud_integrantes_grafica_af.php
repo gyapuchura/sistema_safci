@@ -87,6 +87,13 @@ $area_af = $row_area[1]." ".$row_area[2];
    distintas de carpetas CONSOLIDADO del area de influencia. */
 $filtro_cf = " c.estado = 'CONSOLIDADO' AND c.idarea_influencia = $idarea_influencia ";
 
+/* Total de integrantes de esas carpetas (misma condición que los grupos): base de los porcentajes de los grupos.
+   No se usa la suma de los grupos porque cuenta dos veces a quienes están en más de uno */
+$total_integrantes = 0;
+$res = mysqli_query($link, " SELECT COUNT(*) FROM carpeta_familiar c
+        JOIN integrante_cf i ON i.idcarpeta_familiar = c.idcarpeta_familiar WHERE $filtro_cf ");
+if ($res && ($r = mysqli_fetch_row($res))) { $total_integrantes = (int)$r[0]; }
+
 /* Grupo I: aparentemente sanos */
 $aparentemente_sano = 0;
 $res = mysqli_query($link, " SELECT COUNT(DISTINCT x.idintegrante_cf) FROM carpeta_familiar c
@@ -200,7 +207,7 @@ $factor_riesgo = $fr_total;
 $morbilidad    = $mb_total;
 $discapacidad  = $ds_total;
 
-$total = $aparentemente_sano + $factor_riesgo + $morbilidad + $discapacidad;
+$total = $total_integrantes;
 
 $grupo_1       = ($aparentemente_sano*100)/max($total, 1);
 $grupo_2       = ($factor_riesgo*100)/max($total, 1);
@@ -236,7 +243,7 @@ $grupo_4       = ($discapacidad*100)/max($total, 1);
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },
@@ -285,6 +292,7 @@ MOSTRAR CUADRO </a></h2>  --->
 		      <td width="37" style="font-family: Arial; font-size: 12px; color: #2D56CF; text-align: center;">N°</td>
               <td width="199" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">GRUPO DE SALUD</td>
               <td width="110" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">N° DE INTEGRANTES</td>
+              <td width="70" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">%</td>
 		     <!--- <td width="106" style="color: #2D56CF; font-size: 12px; font-family: Arial; text-align: center;">F302A</td>  --->
 	        </tr>
 
@@ -296,6 +304,7 @@ MOSTRAR CUADRO </a></h2>  --->
                 echo $aparentemente_sano;
                 ?>
               </td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_1, 2, '.', '');?>%</td>
 	        </tr>
             <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">2</td>
@@ -305,6 +314,7 @@ MOSTRAR CUADRO </a></h2>  --->
                 echo $factor_riesgo;
                 ?>
               </td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_2, 2, '.', '');?>%</td>
 	        </tr>
             <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">3</td>
@@ -314,6 +324,7 @@ MOSTRAR CUADRO </a></h2>  --->
                 echo $morbilidad;
                 ?>
               </td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_3, 2, '.', '');?>%</td>
 	        </tr>
             <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">4</td>
@@ -323,10 +334,13 @@ MOSTRAR CUADRO </a></h2>  --->
                 echo $discapacidad;
                 ?>
               </td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_4, 2, '.', '');?>%</td>
 	        </tr>
 
 	      </tbody>
     </table>
+<p style="text-align: center; font-family: Arial; font-size: 11px; color: #666;">
+Porcentajes sobre el total de <?php echo number_format($total_integrantes, 0, ',', '.');?> integrantes: una persona puede estar en más de un grupo, por eso los porcentajes no suman 100 %. También puede haber integrantes sin ningún grupo registrado.</p>
 
 </br>
 </br>
@@ -404,7 +418,7 @@ $(function () {
 
             <?php
                 /* Valores calculados al inicio; max(,1) evita dividir entre 0 si no hay datos */
-                $total = max($fr_total, 1);
+                $total = max($total_integrantes, 1);   // porcentajes sobre el total de integrantes
                 $sedentarismo    = $fr_cf[1];
                 $consume_alcohol = $fr_cf[2];
                 $fumar           = $fr_cf[3];
@@ -466,7 +480,7 @@ $(function () {
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },
@@ -640,7 +654,7 @@ $(function () {
             });
             <?php
                 /* Valores calculados al inicio; max(,1) evita dividir entre 0 si no hay datos */
-                $total = max($mb_total, 1);
+                $total = max($total_integrantes, 1);   // porcentajes sobre el total de integrantes
                 $tuberculosis    = $mb_cf[1];
                 $sexual          = $mb_cf[2];
                 $malaria         = $mb_cf[3];
@@ -709,7 +723,7 @@ $(function () {
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },

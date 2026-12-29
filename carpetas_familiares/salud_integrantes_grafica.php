@@ -140,7 +140,11 @@ $aparentemente_sano = isset($conteo['G1']) ? $conteo['G1'] : 0;
 $factor_riesgo      = isset($conteo['G2']) ? $conteo['G2'] : 0;   // personas con al menos un factor de riesgo
 $morbilidad         = isset($conteo['G3']) ? $conteo['G3'] : 0;   // personas con al menos una morbilidad
 $discapacidad       = isset($conteo['G4']) ? $conteo['G4'] : 0;
-$total_grupos       = $aparentemente_sano + $factor_riesgo + $morbilidad + $discapacidad;
+/* Los porcentajes de los tres gráficos van sobre el TOTAL DE INTEGRANTES (igual que los mapas), no sobre la suma de los
+   grupos ni sobre las personas del grupo: hay personas en más de un grupo y esa suma supera al total */
+$total_integrantes  = 0;
+$res_t = mysqli_query($link, " SELECT COUNT(*) FROM integrante_cf ");
+if ($res_t && ($row = mysqli_fetch_row($res_t))) { $total_integrantes = (int)$row[0] - count($no_cumplen); }   // todos menos los no consolidados
 
 $conteo_fr   = array();
 $conteo_morb = array();
@@ -220,17 +224,17 @@ $grupos_salud = array(
 /* ---------- Datos para los gráficos (porcentajes) ---------- */
 $datos_grupos = array();
 foreach ($grupos_salud as $g) {
-    $datos_grupos[] = array('name' => $g[0], 'y' => porcentaje($g[2], $total_grupos));
+    $datos_grupos[] = array('name' => $g[0], 'y' => porcentaje($g[2], $total_integrantes));
 }
 $datos_fr = array();
 foreach ($factores as $id => $f) {
     $n = isset($conteo_fr[$id]) ? $conteo_fr[$id] : 0;
-    $datos_fr[] = array('name' => $f[0], 'y' => porcentaje($n, $factor_riesgo));
+    $datos_fr[] = array('name' => $f[0], 'y' => porcentaje($n, $total_integrantes));
 }
 $datos_morb = array();
 foreach ($morbilidades as $id => $m) {
     $n = isset($conteo_morb[$id]) ? $conteo_morb[$id] : 0;
-    $datos_morb[] = array('name' => $m[0], 'y' => porcentaje($n, $morbilidad));
+    $datos_morb[] = array('name' => $m[0], 'y' => porcentaje($n, $total_integrantes));
 }
 $categorias_dis = array();
 foreach ($tipos as $t) {
@@ -271,7 +275,7 @@ $(function () {
         plotOptions: {
             series: {
                 borderWidth: 0,
-                dataLabels: { enabled: true, format: '{point.y:.1f}%' }
+                dataLabels: { enabled: true, format: '{point.y:.2f}%' }
             }
         },
         tooltip: {
@@ -300,12 +304,13 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
 
 <div id="grupo_salud" style="min-width: 310px; height: 400px; margin: 0 auto"></div>
 
-<table width="750" border="1" align="center" cellspacing="0">
+<table width="820" border="1" align="center" cellspacing="0">
     <tbody>
         <tr>
             <td width="37" style="<?php echo $estilo_th; ?>">N°</td>
             <td width="170" style="<?php echo $estilo_th; ?>">GRUPO DE SALUD</td>
             <td width="80" style="<?php echo $estilo_th; ?>">N° DE INTEGRANTES</td>
+            <td width="70" style="<?php echo $estilo_th; ?>">%</td>
             <td width="100" style="<?php echo $estilo_th; ?>">DEPARTAMENTOS</td>
             <td width="100" style="<?php echo $estilo_th; ?>">REDES DE SALUD</td>
             <td width="100" style="<?php echo $estilo_th; ?>">ETÁREO</td>
@@ -316,6 +321,7 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
             <td style="<?php echo $estilo_td; ?>"><?php echo $n; ?></td>
             <td style="<?php echo $estilo_txt; ?>"><?php echo $g[1]; ?></td>
             <td style="<?php echo $estilo_num; ?>"><?php echo $g[2]; ?></td>
+            <td style="<?php echo $estilo_num; ?>"><?php echo number_format(porcentaje($g[2], $total_integrantes), 2, '.', ''); ?>%</td>
             <?php echo celda_enlace($g[3], 'DEPARTAMENTOS', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
             <?php echo celda_enlace($g[4], 'REDES DE SALUD', 'width=1000,height=900,scrollbars=YES,top=60,left=500'); ?>
             <?php echo celda_enlace($g[5], 'VER PIRAMIDE', 'width=800,height=800,scrollbars=YES,top=60,left=500'); ?>
@@ -324,6 +330,8 @@ $estilo_num = 'font-size: 12px; color: #2D56CF; font-family: Arial; text-align: 
 <?php } ?>
     </tbody>
 </table>
+<p style="text-align: center; font-family: Arial; font-size: 11px; color: #666;">
+Porcentajes sobre el total de <?php echo number_format($total_integrantes, 0, ',', '.'); ?> integrantes: una persona puede estar en más de un grupo, por eso los porcentajes no suman 100 %. También puede haber integrantes sin ningún grupo registrado.</p>
 <!----- GRUPOS DE SALUD END ------>
 
 </br>

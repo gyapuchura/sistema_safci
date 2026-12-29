@@ -89,6 +89,13 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
    La red se toma de carpeta_familiar (mismo valor que ubicacion_cf en todas las carpetas consolidadas). */
 $filtro_cf = " c.estado = 'CONSOLIDADO' AND c.idred_salud = $idred_salud ";
 
+/* Total de integrantes de esas carpetas (misma condición que los grupos): base de los porcentajes de los grupos.
+   No se usa la suma de los grupos porque cuenta dos veces a quienes están en más de uno */
+$total_integrantes = 0;
+$res = mysqli_query($link, " SELECT COUNT(*) FROM carpeta_familiar c
+        JOIN integrante_cf i ON i.idcarpeta_familiar = c.idcarpeta_familiar WHERE $filtro_cf ");
+if ($res && ($r = mysqli_fetch_row($res))) { $total_integrantes = (int)$r[0]; }
+
 /* Grupo I: aparentemente sanos */
 $aparentemente_sano = 0;
 $res = mysqli_query($link, " SELECT COUNT(DISTINCT x.idintegrante_cf) FROM carpeta_familiar c
@@ -209,7 +216,7 @@ $factor_riesgo = $fr_total;
 $morbilidad    = $mb_total;
 $discapacidad  = $ds_total;
 
-$total = $aparentemente_sano + $factor_riesgo + $morbilidad + $discapacidad;
+$total = $total_integrantes;
 
 $grupo_1       = ($aparentemente_sano*100)/max($total, 1);
 $grupo_2       = ($factor_riesgo*100)/max($total, 1);
@@ -245,7 +252,7 @@ $grupo_4       = ($discapacidad*100)/max($total, 1);
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },
@@ -281,6 +288,9 @@ GRUPO IV  DISCAPACIDAD	<?php echo $grupo_4;?>%
 </pre>
 
 <div id="grupo_salud" style="min-width: 310px; height: 400px; margin: 0 auto"></div>
+
+<p style="text-align: center; font-family: Arial; font-size: 11px; color: #666;">
+Porcentajes sobre el total de <?php echo number_format($total_integrantes, 0, ',', '.');?> integrantes: una persona puede estar en más de un grupo, por eso los porcentajes no suman 100 %. También puede haber integrantes sin ningún grupo registrado.</p>
 
 </br>
 </br>
@@ -358,7 +368,7 @@ $(function () {
 
             <?php
                 /* Valores calculados al inicio; max(,1) evita dividir entre 0 si la red no tiene datos */
-                $total = max($fr_total, 1);
+                $total = max($total_integrantes, 1);   // porcentajes sobre el total de integrantes
                 $sedentarismo    = $fr_cf[1];
                 $consume_alcohol = $fr_cf[2];
                 $fumar           = $fr_cf[3];
@@ -420,7 +430,7 @@ $(function () {
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },
@@ -541,7 +551,7 @@ $(function () {
             });
             <?php
                 /* Valores calculados al inicio; max(,1) evita dividir entre 0 si la red no tiene datos */
-                $total = max($mb_total, 1);
+                $total = max($total_integrantes, 1);   // porcentajes sobre el total de integrantes
                 $tuberculosis    = $mb_cf[1];
                 $sexual          = $mb_cf[2];
                 $malaria         = $mb_cf[3];
@@ -610,7 +620,7 @@ $(function () {
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },

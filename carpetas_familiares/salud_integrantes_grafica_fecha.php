@@ -116,6 +116,13 @@ list($mb_total, $x) = personas_por_item($link, 'integrante_morbilidad', 'idmorbi
 $mb_cf = $x + array_fill(1, 19, 0);
 /* discapacidad: un bit por cada combinacion de tipo y nivel (tipo * 8 + nivel) */
 list($ds_total, $ds_cf) = personas_por_item($link, 'integrante_discapacidad', 'idtipo_discapacidad_cf * 8 + idnivel_discapacidad_cf', $inicio, $finalizacion);
+/* Base de TODOS los porcentajes: integrantes carpetizados (integrante y carpeta CONSOLIDADO) cuya PROPIA
+   fecha_registro (integrante_cf.fecha_registro) esta en el rango. El STRAIGHT_JOIN lee primero los integrantes: es mas rapido */
+$total_integrantes = 0;
+$res = mysqli_query($link, " SELECT STRAIGHT_JOIN COUNT(*) FROM integrante_cf i
+        JOIN carpeta_familiar c ON c.idcarpeta_familiar = i.idcarpeta_familiar
+        WHERE i.fecha_registro BETWEEN '$inicio' AND '$finalizacion' AND i.estado = 'CONSOLIDADO' AND c.estado = 'CONSOLIDADO' ");
+if ($res && ($r = mysqli_fetch_row($res))) { $total_integrantes = (int)$r[0]; }
 ?>
 		<style type="text/css">
 ${demo.css}
@@ -197,7 +204,7 @@ $factor_riesgo = $fr_total;
 $morbilidad    = $mb_total;
 $discapacidad  = $ds_total;
 
-$total = $aparentemente_sano + $factor_riesgo + $morbilidad + $discapacidad;
+$total = $total_integrantes;
 
 $grupo_1       = ($aparentemente_sano*100)/max($total, 1);
 $grupo_2       = ($factor_riesgo*100)/max($total, 1);
@@ -233,14 +240,14 @@ $grupo_4       = ($discapacidad*100)/max($total, 1);
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },
 
                 tooltip: {
                     headerFormat: '<span style="font-size:11px">{series.name}</span><br>',
-                    pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y:.2f}%</b> del total de Integrantes<br/>'
+                    pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y:.2f}%</b> de los Integrantes carpetizados en el rango<br/>'
                 },
 
                 series: [{
@@ -278,6 +285,7 @@ GRUPO IV  DISCAPACIDAD	<?php echo $grupo_4;?>%
 		      <td width="37" style="font-family: Arial; font-size: 12px; color: #2D56CF; text-align: center;">N°</td>
               <td width="120" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">GRUPO DE SALUD</td>
               <td width="80" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">N° DE INTEGRANTES</td>
+              <td width="70" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">%</td>
               <td width="100" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">DEPARTAMENTOS</td>
               <td width="100" style="color: #2D56CF; font-family: Arial; font-size: 12px; text-align: center;">ETÁREO</td>
 		     <!--- <td width="106" style="color: #2D56CF; font-size: 12px; font-family: Arial; text-align: center;">F302A</td>  --->
@@ -287,6 +295,7 @@ GRUPO IV  DISCAPACIDAD	<?php echo $grupo_4;?>%
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">1</td>
               <td style="font-size: 12px; font-family: Arial;">APARENTEMENTE SANOS</td>
             <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo $aparentemente_sano;?> </td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_1, 2, '.', '');?>%</td>
               <td style="font-size: 12px; font-family: Arial; text-align: center;">
               <a href="aparentemente_sanos_deptos_fecha.php?inicio=<?php echo $inicio;?>&finalizacion=<?php echo $finalizacion;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1000,height=450,scrollbars=YES,top=60,left=500'); return false;">             
               DEPARTAMENTOS</a>
@@ -300,6 +309,7 @@ GRUPO IV  DISCAPACIDAD	<?php echo $grupo_4;?>%
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">2</td>
               <td style="font-size: 12px; font-family: Arial;">CON FACTORES DE RIESGO</td>
 		      <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo $factor_riesgo;?> </td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_2, 2, '.', '');?>%</td>
               <td style="font-size: 12px; font-family: Arial; text-align: center;">
               <a href="grupo_riesgo_deptos_fecha.php?inicio=<?php echo $inicio;?>&finalizacion=<?php echo $finalizacion;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1000,height=450,scrollbars=YES,top=60,left=500'); return false;">             
               DEPARTAMENTOS</a>
@@ -313,6 +323,7 @@ GRUPO IV  DISCAPACIDAD	<?php echo $grupo_4;?>%
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">3</td>
               <td style="font-size: 12px; font-family: Arial;">CON MORBILIDAD</td>
 		      <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo $morbilidad;?></td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_3, 2, '.', '');?>%</td>
               <td style="font-size: 12px; font-family: Arial; text-align: center;">
               <a href="grupo_morbilidad_deptos_fechas.php?inicio=<?php echo $inicio;?>&finalizacion=<?php echo $finalizacion;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1000,height=450,scrollbars=YES,top=60,left=500'); return false;">             
               DEPARTAMENTOS</a>
@@ -326,6 +337,7 @@ GRUPO IV  DISCAPACIDAD	<?php echo $grupo_4;?>%
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">4</td>
               <td style="font-size: 12px; font-family: Arial;">CON DISCAPACIDAD</td>
 		      <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo $discapacidad;?></td>
+              <td style="font-size: 12px; color: #2D56CF; font-family: Arial; text-align: center;"><?php echo number_format($grupo_4, 2, '.', '');?>%</td>
               <td style="font-size: 12px; font-family: Arial; text-align: center;">
               <a href="grupo_discapacidad_deptos_fechas.php?inicio=<?php echo $inicio;?>&finalizacion=<?php echo $finalizacion;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1000,height=450,scrollbars=YES,top=60,left=500'); return false;">             
               DEPARTAMENTOS</a>
@@ -337,6 +349,8 @@ GRUPO IV  DISCAPACIDAD	<?php echo $grupo_4;?>%
 	        </tr>
 	      </tbody>
     </table>
+<p style="text-align: center; font-family: Arial; font-size: 11px; color: #666;">
+Porcentajes sobre el total de <?php echo number_format($total_integrantes, 0, ',', '.');?> integrantes carpetizados del <?php echo $f_inicio;?> al <?php echo $f_finalizacion;?> (según su fecha de registro). Una persona puede estar en más de un grupo, por eso los porcentajes no suman 100 %.</p>
 
 </br>
 </br>
@@ -414,7 +428,7 @@ $(function () {
 
             <?php
                 /* Valores calculados al inicio; max(,1) evita dividir entre 0 si no hay datos en el rango */
-                $total = max($fr_total, 1);
+                $total = max($total_integrantes, 1);   // porcentajes sobre el total de integrantes
                 $sedentarismo    = $fr_cf[1];
                 $consume_alcohol = $fr_cf[2];
                 $fumar           = $fr_cf[3];
@@ -476,14 +490,14 @@ $(function () {
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },
 
                 tooltip: {
                     headerFormat: '<span style="font-size:11px">{series.name}</span><br>',
-                    pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y:.2f}%</b> del total de Integrantes<br/>'
+                    pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y:.2f}%</b> de los Integrantes carpetizados en el rango<br/>'
                 },
 
                 series: [{
@@ -840,7 +854,7 @@ $(function () {
             });
             <?php
                 /* Valores calculados al inicio; max(,1) evita dividir entre 0 si no hay datos en el rango */
-                $total = max($mb_total, 1);
+                $total = max($total_integrantes, 1);   // porcentajes sobre el total de integrantes
                 $tuberculosis    = $mb_cf[1];
                 $sexual          = $mb_cf[2];
                 $malaria         = $mb_cf[3];
@@ -909,14 +923,14 @@ $(function () {
                         borderWidth: 0,
                         dataLabels: {
                             enabled: true,
-                            format: '{point.y:.1f}%'
+                            format: '{point.y:.2f}%'
                         }
                     }
                 },
 
                 tooltip: {
                     headerFormat: '<span style="font-size:11px">{series.name}</span><br>',
-                    pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y:.2f}%</b> del total de Integrantes<br/>'
+                    pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y:.2f}%</b> de los Integrantes carpetizados en el rango<br/>'
                 },
 
                 series: [{
