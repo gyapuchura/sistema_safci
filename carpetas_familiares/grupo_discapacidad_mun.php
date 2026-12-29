@@ -79,7 +79,17 @@ foreach ($ds_por_mun as $idmun => $d) {
 }
 $total_pct = $total_int > 0 ? round($total_parcial * 100 / $total_int, 2) : 0;
 
-$alto = max($numero3 * 60, 250);   // alto minimo para departamentos con pocos municipios
+/* Barras verticales: el ancho crece con el numero de municipios (si no entra en pantalla, se desplaza) */
+/* Margen izquierdo: espacio para los nombres inclinados de los primeros municipios de cada grafico
+   (cada barra siguiente esta al menos 30 px mas a la derecha) */
+$margen = 90;
+foreach (array($categorias, $categorias_pct) as $nombres) {
+    foreach ($nombres as $pos => $nombre) {
+        $margen = max($margen, (int)(mb_strlen($nombre, 'UTF-8') * 4.9) - $pos * 30);
+    }
+}
+$ancho  = max($numero3 * 30 + $margen + 20, 850);
+$alto   = 600;
 $js_departamento = json_encode($departamento, JSON_UNESCAPED_UNICODE);
 ?>
 <!DOCTYPE HTML>
@@ -91,6 +101,7 @@ $js_departamento = json_encode($departamento, JSON_UNESCAPED_UNICODE);
 		<script type="text/javascript" src="../sala_situacional/jquery.min.js"></script>
 		<style type="text/css">
 ${demo.css}
+.grafico-scroll { width: 100%; overflow-x: auto; }
 .tabla-mun { border-collapse: collapse; margin: 25px auto 30px auto; font-family: Arial, Helvetica, sans-serif; font-size: 12px; min-width: 600px; }
 .tabla-mun caption { font-weight: bold; font-size: 13px; padding: 6px; }
 .tabla-mun th, .tabla-mun td { border: 1px solid #cccccc; padding: 5px 10px; }
@@ -103,28 +114,44 @@ ${demo.css}
 		<script type="text/javascript">
 $(function () {
     var departamento = <?php echo $js_departamento; ?>;
+    var ancho   = <?php echo $ancho; ?>;
+    var margen  = <?php echo $margen; ?>;
+    var alto    = <?php echo $alto; ?>;
+    var rotar   = <?php echo $numero3 > 14 ? 'true' : 'false'; ?>;   // muchas barras: valores en vertical
+    var alinear = ancho > 850 ? 'left' : 'center';                  // grafico ancho: titulo visible sin desplazar
 
     $('#container').highcharts({
         chart: {
-            type: 'bar'
+            type: 'column',
+            marginTop: 125,
+            marginLeft: margen
         },
         title: {
+            align: alinear,
             text: 'DISCAPACIDAD - MUNICIPIOS DEL DEPARTAMENTO DE ' + departamento
         },
         subtitle: {
+            align: alinear,
             text: 'Fuente: Sistema Integrado MEDI-SAFCI al <?php echo $f_emision;?>'
         },
         xAxis: {
             categories: <?php echo json_encode($categorias, JSON_UNESCAPED_UNICODE); ?>,
+            labels: {
+                rotation: -45,
+                step: 1,
+                style: { fontSize: '10px' }
+            },
             title: {
                 text: null
             }
         },
         yAxis: {
             min: 0,
+            maxPadding: 0.12,
+            allowDecimals: false,
             title: {
                 text: ' Integrantes por Municipio',
-                align: 'high'
+                align: 'middle'
             },
             labels: {
                 overflow: 'justify'
@@ -134,22 +161,28 @@ $(function () {
             valueSuffix: ' integrantes'
         },
         plotOptions: {
-            bar: {
+            column: {
+                pointPadding: 0.05,
+                groupPadding: 0.1,
+                maxPointWidth: 60,
                 dataLabels: {
-                    enabled: true
+                    enabled: true,
+                    rotation: rotar ? -90 : 0,
+                    align: rotar ? 'left' : 'center',
+                    x: rotar ? 4 : 0,
+                    y: rotar ? -5 : -6,
+                    crop: false,
+                    overflow: 'none'
                 }
             }
         },
         legend: {
-            layout: 'vertical',
-            align: 'right',
-            verticalAlign: 'top',
-            x: -40,
-            y: 100,
-            floating: true,
-            borderWidth: 1,
-            backgroundColor: ((Highcharts.theme && Highcharts.theme.legendBackgroundColor) || '#FFFFFF'),
-            shadow: true
+            align: alinear,
+            verticalAlign: 'bottom'
+        },
+        exporting: {
+            sourceWidth: ancho,
+            sourceHeight: alto
         },
         credits: {
             enabled: false
@@ -164,25 +197,35 @@ $(function () {
 
     $('#container_pct').highcharts({
         chart: {
-            type: 'bar'
+            type: 'column',
+            marginTop: 125,
+            marginLeft: margen
         },
         title: {
+            align: alinear,
             text: 'DISCAPACIDAD - % RESPECTO AL TOTAL DE INTEGRANTES CARPETIZADOS - MUNICIPIOS DE ' + departamento
         },
         subtitle: {
+            align: alinear,
             text: 'Fuente: Sistema Integrado MEDI-SAFCI al <?php echo $f_emision;?> (total: integrantes carpetizados del municipio)'
         },
         xAxis: {
             categories: <?php echo json_encode($categorias_pct, JSON_UNESCAPED_UNICODE); ?>,
+            labels: {
+                rotation: -45,
+                step: 1,
+                style: { fontSize: '10px' }
+            },
             title: {
                 text: null
             }
         },
         yAxis: {
             min: 0,
+            maxPadding: 0.12,
             title: {
                 text: '% de integrantes carpetizados del Municipio',
-                align: 'high'
+                align: 'middle'
             },
             labels: {
                 format: '{value} %',
@@ -198,23 +241,29 @@ $(function () {
             useHTML: true
         },
         plotOptions: {
-            bar: {
+            column: {
+                pointPadding: 0.05,
+                groupPadding: 0.1,
+                maxPointWidth: 60,
                 dataLabels: {
                     enabled: true,
+                    rotation: rotar ? -90 : 0,
+                    align: rotar ? 'left' : 'center',
+                    x: rotar ? 4 : 0,
+                    y: rotar ? -5 : -6,
+                    crop: false,
+                    overflow: 'none',
                     format: '{point.y:.2f} %'
                 }
             }
         },
         legend: {
-            layout: 'vertical',
-            align: 'right',
-            verticalAlign: 'top',
-            x: -40,
-            y: 100,
-            floating: true,
-            borderWidth: 1,
-            backgroundColor: ((Highcharts.theme && Highcharts.theme.legendBackgroundColor) || '#FFFFFF'),
-            shadow: true
+            align: alinear,
+            verticalAlign: 'bottom'
+        },
+        exporting: {
+            sourceWidth: ancho,
+            sourceHeight: alto
         },
         credits: {
             enabled: false
@@ -279,11 +328,11 @@ $(function () {
 <script src="../js/modules/drilldown.js"></script>
 
 
-<div id="container" style="min-width: 310px; max-width: 850px; height: <?php echo $alto;?>px; margin: 0 auto"></div>
+<div class="grafico-scroll"><div id="container" style="width: <?php echo $ancho;?>px; height: <?php echo $alto;?>px; margin: 0 auto"></div></div>
 
 <span style="font-family: Arial; font-size: 14px;"><h4 align="center">N° de Municipios = <?php echo $numero3;?></h4></span>
 
-<div id="container_pct" style="min-width: 310px; max-width: 850px; height: <?php echo $alto;?>px; margin: 30px auto 0 auto"></div>
+<div class="grafico-scroll"><div id="container_pct" style="width: <?php echo $ancho;?>px; height: <?php echo $alto;?>px; margin: 30px auto 0 auto"></div></div>
 
 <table class="tabla-mun">
     <caption>DISCAPACIDAD - MUNICIPIOS DE <?php echo htmlspecialchars($departamento); ?></caption>

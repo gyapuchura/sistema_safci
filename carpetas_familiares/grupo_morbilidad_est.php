@@ -1,19 +1,92 @@
 <?php  include("../cabf.php");?>
 <?php  include("../inc.config.php");?>
-<?php 
+<?php
 date_default_timezone_set('America/La_Paz');
 $fecha_ram				= date("Ymd");
 $fecha 					= date("Y-m-d");
 
-$idmunicipio      = $_GET['idmunicipio']; 
+/* Se convierte a entero para evitar inyeccion SQL */
+$idmunicipio = isset($_GET['idmunicipio']) ? (int)$_GET['idmunicipio'] : 0;
 
-$sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio='$idmunicipio' ";
+$sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio = $idmunicipio ";
 $result_mun = mysqli_query($link,$sql_mun);
-$row_mun = mysqli_fetch_array($result_mun);
+$row_mun = $result_mun ? mysqli_fetch_array($result_mun) : null;
+$municipio = $row_mun ? mb_strtoupper(trim($row_mun[1]), 'UTF-8') : '';
 
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
+/* Integrantes con morbilidad por establecimiento de salud (una sola consulta; antes se ejecutaba dos veces) */
+$sql = " SELECT c.idestablecimiento_salud, e.establecimiento_salud, COUNT(DISTINCT i.idintegrante_cf) AS total ";
+$sql.= " FROM carpeta_familiar c ";
+$sql.= " JOIN integrante_morbilidad i ON i.idcarpeta_familiar = c.idcarpeta_familiar ";
+$sql.= " JOIN establecimiento_salud e ON e.idestablecimiento_salud = c.idestablecimiento_salud ";
+$sql.= " WHERE c.estado = 'CONSOLIDADO' AND c.idmunicipio = $idmunicipio ";
+$sql.= " GROUP BY c.idestablecimiento_salud ORDER BY total DESC, e.establecimiento_salud ";
+$result = mysqli_query($link, $sql);
+
+$categorias = array();
+$datos      = array();
+$por_est    = array();   // idestablecimiento_salud => array(nombre corto, integrantes con morbilidad, nombre completo)
+if ($result) {
+    while ($row = mysqli_fetch_row($result)) {
+        $nombre_est   = trim(mb_substr($row[1], 0, 30, 'UTF-8'));
+        $categorias[] = $nombre_est;
+        $datos[]      = (int)$row[2];
+        $por_est[$row[0]] = array($nombre_est, (int)$row[2], trim($row[1]));
+    }
+}
+$numero3 = count($datos);
+
+/* Segundo grafico: total por establecimiento = integrantes carpetizados (integrante_cf de carpetas CONSOLIDADO) */
+$integrantes_est = array();
+$sql_tot = " SELECT STRAIGHT_JOIN c.idestablecimiento_salud, COUNT(i.idintegrante_cf) ";
+$sql_tot.= " FROM carpeta_familiar c JOIN integrante_cf i ON i.idcarpeta_familiar = c.idcarpeta_familiar ";
+$sql_tot.= " WHERE c.estado = 'CONSOLIDADO' AND c.idmunicipio = $idmunicipio GROUP BY c.idestablecimiento_salud ";
+$result_tot = mysqli_query($link, $sql_tot);
+if ($result_tot) {
+    while ($row = mysqli_fetch_row($result_tot)) {
+        $integrantes_est[$row[0]] = (int)$row[1];
+    }
+}
+
+/* % con morbilidad respecto al total de integrantes carpetizados del establecimiento */
+$porcentajes = array();
+foreach ($por_est as $idest => $d) {
+    $tot = isset($integrantes_est[$idest]) ? $integrantes_est[$idest] : 0;
+    $porcentajes[] = array(
+        'name'  => $d[0],
+        'y'     => $tot > 0 ? round($d[1] * 100 / $tot, 2) : 0,
+        'casos' => number_format($d[1], 0, ',', '.'),
+        'tot'   => number_format($tot, 0, ',', '.'),
+        'completo' => $d[2]
+    );
+}
+/* Ordenado de mayor a menor porcentaje; los empates, por nombre */
+usort($porcentajes, function ($a, $b) { return $b['y'] == $a['y'] ? strcmp($a['name'], $b['name']) : ($b['y'] > $a['y'] ? 1 : -1); });
+$categorias_pct = array();
+foreach ($porcentajes as $p) { $categorias_pct[] = $p['name']; }
+
+/* Totales del municipio para la tabla (solo establecimientos con registros) */
+$total_parcial = 0;
+$total_int     = 0;
+foreach ($por_est as $idest => $d) {
+    $total_parcial += $d[1];
+    $total_int     += isset($integrantes_est[$idest]) ? $integrantes_est[$idest] : 0;
+}
+$total_pct = $total_int > 0 ? round($total_parcial * 100 / $total_int, 2) : 0;
+
+/* Barras verticales: el ancho crece con el numero de establecimientos (si no entra en pantalla, se desplaza) */
+/* Margen izquierdo: espacio para los nombres inclinados de los primeros establecimientos de cada grafico
+   (cada barra siguiente esta al menos 30 px mas a la derecha) */
+$margen = 90;
+foreach (array($categorias, $categorias_pct) as $nombres) {
+    foreach ($nombres as $pos => $nombre) {
+        $margen = max($margen, (int)(mb_strlen($nombre, 'UTF-8') * 4.9) - $pos * 30);
+    }
+}
+$ancho  = max($numero3 * 30 + $margen + 20, 850);
+$alto   = 600;
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -24,62 +97,57 @@ $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 		<script type="text/javascript" src="../sala_situacional/jquery.min.js"></script>
 		<style type="text/css">
 ${demo.css}
+.grafico-scroll { width: 100%; overflow-x: auto; }
+.tabla-est { border-collapse: collapse; margin: 25px auto 30px auto; font-family: Arial, Helvetica, sans-serif; font-size: 12px; min-width: 600px; }
+.tabla-est caption { font-weight: bold; font-size: 13px; padding: 6px; }
+.tabla-est th, .tabla-est td { border: 1px solid #cccccc; padding: 5px 10px; }
+.tabla-est thead th { background: #f15c80; color: #ffffff; text-align: center; }
+.tabla-est td.num { text-align: right; white-space: nowrap; }
+.tabla-est td.n { text-align: center; }
+.tabla-est tbody tr:nth-child(even) { background: #f7f7f7; }
+.tabla-est tfoot td { background: #fde3ea; font-weight: bold; }
 		</style>
 		<script type="text/javascript">
 $(function () {
+    var municipio = <?php echo json_encode($municipio, JSON_UNESCAPED_UNICODE); ?>;
+    var ancho   = <?php echo $ancho; ?>;
+    var margen  = <?php echo $margen; ?>;
+    var alto    = <?php echo $alto; ?>;
+    var rotar   = <?php echo $numero3 > 14 ? 'true' : 'false'; ?>;   // muchas barras: valores en vertical
+    var alinear = ancho > 850 ? 'left' : 'center';                  // grafico ancho: titulo visible sin desplazar
+
     $('#container').highcharts({
         chart: {
-            type: 'bar'
+            type: 'column',
+            marginTop: 125,
+            marginLeft: margen
         },
         title: {
-            text: 'MORBILIDAD - ESTABLECIMIENTOS DEL MUNICIPIO DE <?php echo mb_strtoupper($row_mun[1]);?>'
+            align: alinear,
+            text: 'MORBILIDAD - ESTABLECIMIENTOS DEL MUNICIPIO DE ' + municipio
         },
         subtitle: {
+            align: alinear,
             text: 'Fuente: Sistema Integrado MEDI-SAFCI al <?php echo $f_emision;?>'
         },
         xAxis: {
-            categories: [
-                <?php 
-$numero = 0;
-$sql = " SELECT carpeta_familiar.idestablecimiento_salud, establecimiento_salud.establecimiento_salud, count(distinct integrante_morbilidad.idintegrante_cf) as total ";
-$sql.= " FROM integrante_morbilidad, carpeta_familiar, establecimiento_salud WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql.= " AND carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND carpeta_familiar.estado='CONSOLIDADO'  ";
-$sql.= " AND carpeta_familiar.idmunicipio='$idmunicipio' GROUP BY carpeta_familiar.idestablecimiento_salud ORDER BY total DESC ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo substr($row[1],0,30); ?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-            ],
+            categories: <?php echo json_encode($categorias, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG); ?>,
+            labels: {
+                rotation: -45,
+                step: 1,
+                style: { fontSize: '10px' }
+            },
             title: {
                 text: null
             }
         },
         yAxis: {
             min: 0,
+            maxPadding: 0.12,
+            allowDecimals: false,
             title: {
                 text: ' Integrantes por Establecimiento',
-                align: 'high'
+                align: 'middle'
             },
             labels: {
                 overflow: 'justify'
@@ -89,77 +157,226 @@ Si no se encontraron resultados
             valueSuffix: ' integrantes'
         },
         plotOptions: {
-            bar: {
+            column: {
+                pointPadding: 0.05,
+                groupPadding: 0.1,
+                maxPointWidth: 60,
                 dataLabels: {
-                    enabled: true
+                    enabled: true,
+                    rotation: rotar ? -90 : 0,
+                    align: rotar ? 'left' : 'center',
+                    x: rotar ? 4 : 0,
+                    y: rotar ? -5 : -6,
+                    crop: false,
+                    overflow: 'none'
                 }
             }
         },
         legend: {
-            layout: 'vertical',
-            align: 'right',
-            verticalAlign: 'top',
-            x: -40,
-            y: 100,
-            floating: true,
-            borderWidth: 1,
-            backgroundColor: ((Highcharts.theme && Highcharts.theme.legendBackgroundColor) || '#FFFFFF'),
-            shadow: true
+            align: alinear,
+            verticalAlign: 'bottom'
+        },
+        exporting: {
+            sourceWidth: ancho,
+            sourceHeight: alto
         },
         credits: {
             enabled: false
         },
-      
-        series: [
-{
-name: 'Integrantes MORBILIDAD',
-data: [
-    
-    <?php 
-$numero3 = 0;
-$sql3 = " SELECT carpeta_familiar.idestablecimiento_salud, establecimiento_salud.establecimiento_salud, count(distinct integrante_morbilidad.idintegrante_cf) as total ";
-$sql3.= " FROM integrante_morbilidad, carpeta_familiar, establecimiento_salud WHERE integrante_morbilidad.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql3.= " AND carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND carpeta_familiar.estado='CONSOLIDADO'  ";
-$sql3.= " AND carpeta_familiar.idmunicipio='$idmunicipio' GROUP BY carpeta_familiar.idestablecimiento_salud ORDER BY total DESC ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
-if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-?>
 
-<?php  echo $row3[2]; ?>
+        series: [{
+            name: 'Integrantes MORBILIDAD',
+            data: <?php echo json_encode($datos); ?>
+        }]
 
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
+    });
 
-}
-?> 
+    $('#container_pct').highcharts({
+        chart: {
+            type: 'column',
+            marginTop: 125,
+            marginLeft: margen
+        },
+        title: {
+            align: alinear,
+            text: 'MORBILIDAD - % RESPECTO AL TOTAL DE INTEGRANTES CARPETIZADOS - ESTABLECIMIENTOS DE ' + municipio
+        },
+        subtitle: {
+            align: alinear,
+            text: 'Fuente: Sistema Integrado MEDI-SAFCI al <?php echo $f_emision;?> (total: integrantes carpetizados del establecimiento)'
+        },
+        xAxis: {
+            categories: <?php echo json_encode($categorias_pct, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG); ?>,
+            labels: {
+                rotation: -45,
+                step: 1,
+                style: { fontSize: '10px' }
+            },
+            title: {
+                text: null
+            }
+        },
+        yAxis: {
+            min: 0,
+            maxPadding: 0.12,
+            title: {
+                text: '% de integrantes carpetizados del Establecimiento',
+                align: 'middle'
+            },
+            labels: {
+                format: '{value} %',
+                overflow: 'justify'
+            }
+        },
+        tooltip: {
+            headerFormat: '<span style="font-size:10px">{point.key}</span><table>',
+            pointFormat: '<tr><td style="padding:0">Porcentaje: </td><td style="padding:0"><b>{point.y:.2f} %</b></td></tr>' +
+                '<tr><td style="padding:0">Con morbilidad: </td><td style="padding:0"><b>{point.casos}</b></td></tr>' +
+                '<tr><td style="padding:0">Integrantes carpetizados: </td><td style="padding:0"><b>{point.tot}</b></td></tr>',
+            footerFormat: '</table>',
+            useHTML: true
+        },
+        plotOptions: {
+            column: {
+                pointPadding: 0.05,
+                groupPadding: 0.1,
+                maxPointWidth: 60,
+                dataLabels: {
+                    enabled: true,
+                    rotation: rotar ? -90 : 0,
+                    align: rotar ? 'left' : 'center',
+                    x: rotar ? 4 : 0,
+                    y: rotar ? -5 : -6,
+                    crop: false,
+                    overflow: 'none',
+                    format: '{point.y:.2f} %'
+                }
+            }
+        },
+        legend: {
+            align: alinear,
+            verticalAlign: 'bottom'
+        },
+        exporting: {
+            sourceWidth: ancho,
+            sourceHeight: alto
+        },
+        credits: {
+            enabled: false
+        },
 
-] } ]
-
+        series: [{
+            name: '% Integrantes con Morbilidad',
+            color: '#f590a8',
+            data: <?php echo json_encode($porcentajes, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG); ?>
+        }]
     });
 });
 		</script>
 	</head>
 	<body>
+<!-- PANTALLA DE CARGA BEGIN -->
+<style>
+    #pantalla-carga {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background-color: rgba(255, 255, 255, 0.95);
+        z-index: 9999999;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        transition: opacity 0.5s ease;
+        font-family: Arial, sans-serif;
+    }
+    .spinner-loader {
+        width: 60px;
+        height: 60px;
+        border: 6px solid #f3f3f3;
+        border-top: 6px solid #e0557a;
+        border-radius: 50%;
+        animation: girar 1s linear infinite;
+        margin-bottom: 20px;
+    }
+    .texto-loader {
+        color: #e0557a;
+        font-size: 18px;
+        font-weight: bold;
+        letter-spacing: 1px;
+    }
+    @keyframes girar {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+    body.bloqueado { overflow: hidden; }
+</style>
+<div id="pantalla-carga">
+    <div class="spinner-loader"></div>
+    <div class="texto-loader">Procesando GRUPO CON MORBILIDAD - ESTABLECIMIENTOS, por favor espere...</div>
+</div>
+<script>document.body.classList.add('bloqueado');</script>
+<!-- PANTALLA DE CARGA END -->
 <script src="../js/grupo_tres.js"></script>
 <script src="../js/modules/exporting.js"></script>
 <script src="../js/modules/drilldown.js"></script>
 
-<div id="container" style="min-width: 310px; max-width: 850px; height: <?php echo $numero3*60;?>px; margin: 0 auto"></div>
 
-<span style="font-family: Arial; font-size: 14px;"><h4 align="center">N° de Establecimientos de Salud = <?php echo $numero3;?></h4></spam>
+<div class="grafico-scroll"><div id="container" style="width: <?php echo $ancho;?>px; height: <?php echo $alto;?>px; margin: 0 auto"></div></div>
+
+<span style="font-family: Arial; font-size: 14px;"><h4 align="center">N° de Establecimientos de Salud = <?php echo $numero3;?></h4></span>
+
+<div class="grafico-scroll"><div id="container_pct" style="width: <?php echo $ancho;?>px; height: <?php echo $alto;?>px; margin: 30px auto 0 auto"></div></div>
+
+<table class="tabla-est">
+    <caption>MORBILIDAD - ESTABLECIMIENTOS DE <?php echo htmlspecialchars($municipio); ?></caption>
+    <thead>
+        <tr>
+            <th>N°</th>
+            <th>ESTABLECIMIENTO DE SALUD</th>
+            <th>CON MORBILIDAD</th>
+            <th>INTEGRANTES CARPETIZADOS</th>
+            <th>%</th>
+        </tr>
+    </thead>
+    <tbody>
+<?php $n_fila = 1; foreach ($porcentajes as $p) { ?>
+        <tr>
+            <td class="n"><?php echo $n_fila++; ?></td>
+            <td><?php echo htmlspecialchars($p['completo']); ?></td>
+            <td class="num"><?php echo $p['casos']; ?></td>
+            <td class="num"><?php echo $p['tot']; ?></td>
+            <td class="num"><?php echo number_format($p['y'], 2, ',', '.'); ?> %</td>
+        </tr>
+<?php } ?>
+    </tbody>
+    <tfoot>
+        <tr>
+            <td></td>
+            <td>TOTAL MUNICIPIO</td>
+            <td class="num"><?php echo number_format($total_parcial, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_int, 0, ',', '.'); ?></td>
+            <td class="num"><?php echo number_format($total_pct, 2, ',', '.'); ?> %</td>
+        </tr>
+    </tfoot>
+</table>
+
 <p>&nbsp;</p>
+<!-- OCULTAR PANTALLA DE CARGA BEGIN -->
+<script>
+    window.addEventListener('load', function() {
+        var loader = document.getElementById('pantalla-carga');
+        if (loader) {
+            loader.style.opacity = '0';
+            setTimeout(function() {
+                loader.style.display = 'none';
+                document.body.classList.remove('bloqueado');
+            }, 500);
+        }
+    });
+</script>
+<!-- OCULTAR PANTALLA DE CARGA END -->
 </body>
 </html>
