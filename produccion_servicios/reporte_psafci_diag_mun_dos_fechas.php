@@ -18,6 +18,14 @@ $row_mun = mysqli_fetch_row($result);
 if (!$row_mun) { exit('Municipio no v&aacute;lido.'); }
 $municipio = mb_strtoupper($row_mun[0], 'UTF-8');
 
+/* Patologías elegidas (números separados por comas): las envía reporte_prevencion_cie_dep.php.
+   Desde reporte_psafci_diag_depto_dos_fechas.php no llega este dato y se muestran todas */
+$filtro = '';
+if (isset($_GET['patologias'])) {
+    if (!is_string($_GET['patologias']) || !preg_match('/\A\d{1,9}(,\d{1,9})*\z/', $_GET['patologias'])) { exit('Debe elegir al menos una patolog&iacute;a.'); }
+    $filtro = " AND idpatologia IN (".$_GET['patologias'].") ";
+}
+
 /* Diagnósticos preventivos (CIE Z) por patología y establecimiento, en UNA consulta para el gráfico, los totales y la tabla
    (antes: una consulta por cada patología y establecimiento).
    Vienen ordenados por establecimiento: ese es el orden de las columnas. */
@@ -25,7 +33,7 @@ $sql = " SELECT t.idpatologia, p.patologia, p.cie, e.idestablecimiento_salud, e.
              SELECT d.idpatologia, a.idestablecimiento_salud, COUNT(*) AS cantidad
              FROM diagnostico_psafci d
              JOIN atencion_psafci a ON a.idatencion_psafci = d.idatencion_psafci
-             WHERE d.idpatologia IN ( SELECT idpatologia FROM patologia WHERE cie LIKE '%Z%' )
+             WHERE d.idpatologia IN ( SELECT idpatologia FROM patologia WHERE cie LIKE '%Z%' $filtro )
                AND a.idmunicipio = $idmunicipio
                AND d.fecha_registro BETWEEN '$inicio' AND '$finalizacion'
              GROUP BY d.idpatologia, a.idestablecimiento_salud ) t

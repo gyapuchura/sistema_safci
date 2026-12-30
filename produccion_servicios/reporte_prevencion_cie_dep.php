@@ -327,7 +327,7 @@ $(function () {
         <td width="50" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo8 Estilo1 Estilo2">CIE</span></td>
         <?php foreach ($municipios as $idmunicipio => $municipio) { ?>
         <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">
-            <a href="reporte_psafci_diag_mun_dos_fechas.php?idmunicipio=<?php echo $idmunicipio;?>&inicio=<?php echo $inicio;?>&finalizacion=<?php echo $finalizacion;?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1420,height=820,scrollbars=YES,top=50,left=200'); return false;"><?php echo $municipio;?></a></span></td>
+            <a href="reporte_psafci_diag_mun_dos_fechas.php?idmunicipio=<?php echo $idmunicipio;?>&inicio=<?php echo $inicio;?>&finalizacion=<?php echo $finalizacion;?>&patologias=<?php echo implode(',', array_keys($elegidas));?>" target="_blank" class="Estilo12" onClick="window.open(this.href, this.target, 'width=1420,height=820,scrollbars=YES,top=50,left=200'); return false;"><?php echo $municipio;?></a></span></td>
         <?php } ?>
         <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">TOTAL</span></td>
     </tr>
