@@ -18,6 +18,10 @@ $row_mun = mysqli_fetch_row($result);
 if (!$row_mun) { exit('Municipio no v&aacute;lido.'); }
 $municipio = mb_strtoupper($row_mun[0], 'UTF-8');
 
+/* Patologías elegidas en reporte_morbilidad_cie.php: lista de números separados por comas (llega desde reporte_morbilidad_cie_dep.php) */
+$ids = isset($_GET['patologias']) && is_string($_GET['patologias']) ? $_GET['patologias'] : '';
+if (!preg_match('/\A\d{1,9}(,\d{1,9})*\z/', $ids)) { exit('Debe elegir al menos una patolog&iacute;a.'); }
+
 /* Diagnósticos por morbilidad (todos menos los CIE Z) por patología y establecimiento, en UNA consulta para el gráfico, los totales y la tabla
    (antes: una consulta por cada patología y establecimiento).
    Vienen ordenados por establecimiento: ese es el orden de las columnas. */
@@ -25,7 +29,7 @@ $sql = " SELECT t.idpatologia, p.patologia, p.cie, e.idestablecimiento_salud, e.
              SELECT d.idpatologia, a.idestablecimiento_salud, COUNT(*) AS cantidad
              FROM diagnostico_psafci d
              JOIN atencion_psafci a ON a.idatencion_psafci = d.idatencion_psafci
-             WHERE d.idpatologia IN ( SELECT idpatologia FROM patologia WHERE cie NOT LIKE '%Z%' )
+             WHERE d.idpatologia IN ( SELECT idpatologia FROM patologia WHERE idpatologia IN ($ids) AND cie NOT LIKE '%Z%' )
                AND a.idmunicipio = $idmunicipio
                AND d.fecha_registro BETWEEN '$inicio' AND '$finalizacion'
              GROUP BY d.idpatologia, a.idestablecimiento_salud ) t
