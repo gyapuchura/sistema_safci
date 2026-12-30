@@ -9,33 +9,9 @@ $gestion                = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
+include("determinantes_nal_funciones.php"); // pantalla de carga
+include("socioeconomica_funciones.php");
 
-// Ítems socioeconómicos (una sola vez, en el orden del gráfico)
-$items = array();
-$result = mysqli_query($link," SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ");
-while ($row = mysqli_fetch_array($result)) { $items[] = $row; }
-
-// Valores distintos registrados (cada uno es una serie del gráfico)
-$valores = array();
-$result2 = mysqli_query($link," SELECT valor FROM socio_economica_cf GROUP BY valor ");
-while ($row2 = mysqli_fetch_array($result2)) { $valores[] = $row2[0]; }
-
-// Todos los conteos en UNA sola pasada (antes: un COUNT por ítem y valor).
-// SUM(valor='x') compara igual que el original (valor='x'), con la misma intercalación.
-$cmp = array("'SI'", "'NO'");
-foreach ($valores as $v) { $cmp[] = "'".mysqli_real_escape_string($link, (string)$v)."'"; }
-$cmp = array_values(array_unique($cmp));
-$sel = array();
-foreach ($cmp as $i => $lit) { $sel[] = "COALESCE(SUM(valor=$lit),0) AS c$i"; }
-$conteos = array(); // $conteos[idsocio_economica][literal] = cantidad
-$result_a = mysqli_query($link," SELECT idsocio_economica, ".implode(", ", $sel)." FROM socio_economica_cf GROUP BY idsocio_economica ");
-while ($row_a = mysqli_fetch_assoc($result_a)) {
-    foreach ($cmp as $i => $lit) { $conteos[$row_a['idsocio_economica']][$lit] = $row_a["c$i"]; }
-}
-function conteo_socio($conteos, $id, $valor, $link) {
-    $lit = "'".mysqli_real_escape_string($link, (string)$valor)."'";
-    return isset($conteos[$id][$lit]) ? $conteos[$id][$lit] : 0;
-}
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -47,12 +23,25 @@ function conteo_socio($conteos, $id, $valor, $link) {
 		<style type="text/css">
 ${demo.css}
 		</style>
+	</head>
+	<body>
+<?php
+det_nal_cargando('CARACTERÍSTICAS SOCIOECONÓMICAS');
+
+/* Ítems socioeconómicos, en el orden del gráfico y de la tabla */
+$items = array();
+$result = mysqli_query($link," SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ");
+while ($row = mysqli_fetch_row($result)) { $items[] = $row; }
+
+/* Familias por respuesta e ítem; cada respuesta (NO, SI) es una serie del gráfico */
+$conteos = socio_conteos($link);
+?>
 		<script type="text/javascript">
 $(function () {
     $('#container').highcharts({
         chart: {
             type: 'column'
-        }, 
+        },
         title: {
             text: 'CARACTERÍSTICAS SOCIOECONÓMICAS - NIVEL NACIONAL'
         },
@@ -65,7 +54,7 @@ $(function () {
                 <?php
 $cats = array();
 foreach ($items as $it) { $cats[] = "'".$it[1]."'"; }
-echo implode(",", $cats);
+echo implode(",\n                ", $cats);
 ?>
             ],
             crosshair: true
@@ -86,7 +75,7 @@ echo implode(",", $cats);
         },
         plotOptions: {
             column: {
-                pointPadding: 0.2, 
+                pointPadding: 0.2,
                 borderWidth: 0
             }
         },
@@ -95,20 +84,18 @@ echo implode(",", $cats);
 
             <?php
 $series = array();
-foreach ($valores as $v) {
+foreach (array_keys($conteos) as $valor) {
     $datos = array();
-    foreach ($items as $it) { $datos[] = conteo_socio($conteos, $it[0], $v, $link); }
-    $series[] = "{ name: '".$v."', data: [".implode(",", $datos)."] }";
+    foreach ($items as $it) { $datos[] = conteo_socio($conteos, $valor, $it[0]); }
+    $series[] = "{ name: '".$valor."', data: [".implode(", ", $datos)."] }";
 }
-echo implode(",", $series);
+echo implode(",\n            ", $series);
 ?>
     
     ]
     });
 });
 		</script>
-	</head>
-	<body>
 <script src="../js/highcharts.js"></script>
 <script src="../js/modules/exporting.js"></script>
 
@@ -123,18 +110,16 @@ echo implode(",", $series);
     </tr>
 <?php
             $numero = 1;
-            $sql = " SELECT idsocio_economica, socio_economica FROM socio_economica ";
-            $result = mysqli_query($link,$sql);
-            while ($row = mysqli_fetch_array($result)) {
-            $res_si = conteo_socio($conteos, $row[0], 'SI', $link);
-            $res_no = conteo_socio($conteos, $row[0], 'NO', $link);
+            foreach ($items as $row) {
+            $res_si = conteo_socio($conteos, 'SI', $row[0]);
+            $res_no = conteo_socio($conteos, 'NO', $row[0]);
             ?>
                 <tr>
                     <td width="21" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero;?></td>
                     <td width="315" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $row[1];?></td>
                     <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $res_no;?></td>
                     <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $res_si;?></td>
-                    </tr>
+                    </tr> 
 
                 <?php
                 $numero++;
@@ -142,5 +127,6 @@ echo implode(",", $series);
             ?>
     </table>
 
+<?php echo det_nal_fin_carga(); ?>
 	</body>
 </html>

@@ -7,58 +7,48 @@ $fecha 	    = date("Y-m-d");
 $hora       = date("H:i");
 $gestion    = date("Y");
 
-$idmunicipio = $_GET['idmunicipio'];
+$idmunicipio = isset($_GET['idmunicipio']) ? (int)$_GET['idmunicipio'] : 0;
 
 $sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio='$idmunicipio' ";
 $result_mun = mysqli_query($link,$sql_mun);
 $row_mun = mysqli_fetch_array($result_mun);
 
-
 $sql_t =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE  estado='CONSOLIDADO' AND idmunicipio='$idmunicipio' ";
 $result_t = mysqli_query($link,$sql_t);
 $row_t = mysqli_fetch_array($result_t);
-$total = $row_t[0];
+$total = (int)$row_t[0];
 
-$sql_a =" SELECT evaluacion_familiar_cf.idcarpeta_familiar FROM evaluacion_familiar_cf, carpeta_familiar  ";
-$sql_a.=" WHERE evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_a.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-$sql_a.=" AND evaluacion_familiar_cf.determinante_salud='SIN RIESGO EN LAS DETERMINANTES DE LA SALUD' GROUP BY evaluacion_familiar_cf.idcarpeta_familiar ";
-$result_a = mysqli_query($link,$sql_a);
-$sin_riesgo = mysqli_num_rows($result_a);
+/* Familias distintas por nivel de riesgo en una sola consulta (antes: una consulta por nivel) */
+$familias = array();
+$sql_r =" SELECT evaluacion_familiar_cf.determinante_salud, COUNT(DISTINCT evaluacion_familiar_cf.idcarpeta_familiar) ";
+$sql_r.=" FROM carpeta_familiar STRAIGHT_JOIN evaluacion_familiar_cf ";
+$sql_r.=" ON evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
+$sql_r.=" WHERE carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
+$sql_r.=" GROUP BY evaluacion_familiar_cf.determinante_salud ";
+$result_r = mysqli_query($link,$sql_r);
+while ($row_r = mysqli_fetch_row($result_r)) {
+    // trim: los valores están guardados con un espacio al final
+    $familias[trim((string)$row_r[0])] = (int)$row_r[1];
+}
 
-$sql_b =" SELECT evaluacion_familiar_cf.idcarpeta_familiar FROM evaluacion_familiar_cf, carpeta_familiar ";
-$sql_b.=" WHERE evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_b.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-$sql_b.=" AND evaluacion_familiar_cf.determinante_salud='RIESGO LEVE EN LAS DETERMINANTES DE LA SALUD' GROUP BY evaluacion_familiar_cf.idcarpeta_familiar ";
-$result_b = mysqli_query($link,$sql_b);
-$riesgo_leve = mysqli_num_rows($result_b);
+function familias_nivel($familias, $nivel) {
+    $clave = $nivel.' EN LAS DETERMINANTES DE LA SALUD';
+    return isset($familias[$clave]) ? $familias[$clave] : 0;
+}
 
-$sql_c =" SELECT evaluacion_familiar_cf.idcarpeta_familiar FROM evaluacion_familiar_cf, carpeta_familiar ";
-$sql_c.=" WHERE evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_c.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-$sql_c.=" AND evaluacion_familiar_cf.determinante_salud='RIESGO MODERADO EN LAS DETERMINANTES DE LA SALUD' GROUP BY evaluacion_familiar_cf.idcarpeta_familiar ";
-$result_c = mysqli_query($link,$sql_c);
-$riesgo_moderado = mysqli_num_rows($result_c);
+$sin_riesgo       = familias_nivel($familias, 'SIN RIESGO');
+$riesgo_leve      = familias_nivel($familias, 'RIESGO LEVE');
+$riesgo_moderado  = familias_nivel($familias, 'RIESGO MODERADO');
+$riesgo_grave     = familias_nivel($familias, 'RIESGO GRAVE');
+$riesgo_muy_grave = familias_nivel($familias, 'RIESGO MUY GRAVE');
 
-$sql_d =" SELECT evaluacion_familiar_cf.idcarpeta_familiar FROM evaluacion_familiar_cf, carpeta_familiar ";
-$sql_d.=" WHERE evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_d.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-$sql_d.=" AND evaluacion_familiar_cf.determinante_salud='RIESGO GRAVE EN LAS DETERMINANTES DE LA SALUD' GROUP BY evaluacion_familiar_cf.idcarpeta_familiar ";
-$result_d = mysqli_query($link,$sql_d);
-$riesgo_grave = mysqli_num_rows($result_d);
-
-$sql_e =" SELECT evaluacion_familiar_cf.idcarpeta_familiar FROM evaluacion_familiar_cf, carpeta_familiar ";
-$sql_e.=" WHERE evaluacion_familiar_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_e.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idmunicipio='$idmunicipio' ";
-$sql_e.=" AND evaluacion_familiar_cf.determinante_salud='RIESGO MUY GRAVE EN LAS DETERMINANTES DE LA SALUD' GROUP BY evaluacion_familiar_cf.idcarpeta_familiar ";
-$result_e = mysqli_query($link,$sql_e);
-$riesgo_muy_grave = mysqli_num_rows($result_e);
-
-$sin_riesgo_p    = ($sin_riesgo*100)/$total;
-$riesgo_leve_p   = ($riesgo_leve*100)/$total;
-$riesgo_moderado_p = ($riesgo_moderado*100)/$total;
-$riesgo_grave_p  = ($riesgo_grave*100)/$total;
-$riesgo_muy_grave_p = ($riesgo_muy_grave*100)/$total;
+// Municipio sin carpetas consolidadas: 0% en lugar de división entre cero
+$divisor = $total > 0 ? $total : 1;
+$sin_riesgo_p       = ($sin_riesgo*100)/$divisor;
+$riesgo_leve_p      = ($riesgo_leve*100)/$divisor;
+$riesgo_moderado_p  = ($riesgo_moderado*100)/$divisor;
+$riesgo_grave_p     = ($riesgo_grave*100)/$divisor;
+$riesgo_muy_grave_p = ($riesgo_muy_grave*100)/$divisor;
 ?>
 <!DOCTYPE HTML>
 <html>

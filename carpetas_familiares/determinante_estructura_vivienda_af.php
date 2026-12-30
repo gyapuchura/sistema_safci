@@ -9,14 +9,16 @@ $gestion        = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
-$idarea_influencia = $_GET['idarea_influencia'];
+$idarea_influencia = isset($_GET['idarea_influencia']) ? (int)$_GET['idarea_influencia'] : 0;
 
 $sql_area = " SELECT area_influencia.idarea_influencia, tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia FROM area_influencia, tipo_area_influencia ";
 $sql_area.= " WHERE area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND area_influencia.idarea_influencia='$idarea_influencia' ";
 $result_area = mysqli_query($link,$sql_area);
 $row_area = mysqli_fetch_array($result_area);
-$area_af = $row_area[1]." ".$row_area[2];
+// El nombre va dentro de textos de JavaScript: se escapan comillas y se quitan saltos de línea
+$area_af = addslashes(preg_replace('/[\r\n]+/', ' ', $row_area[1]." ".$row_area[2]));
 
+include("determinantes_nal_funciones.php");
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -28,6 +30,13 @@ $area_af = $row_area[1]." ".$row_area[2];
 		<style type="text/css">
 ${demo.css}
 		</style>
+	</head>
+	<body>
+<?php
+det_nal_cargando('ESTRUCTURA DE LA VIVIENDA');
+$det = det_mun_tortas($link, $idarea_influencia, 2, array(8,9,10,11,12,13), 'idarea_influencia');
+$col = det_mun_columnas($link, $idarea_influencia, 2, array(14,15), 'idarea_influencia');
+?>
 
 		<script type="text/javascript">
 $(function () {
@@ -64,63 +73,7 @@ $(function () {
             type: 'pie',
             name: '% DE FAMILIAS',
             data: [
-                <?php
-                    $sql0 = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql0.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql0.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql0.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='8' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT determinante_salud_cf.iditem_determinante_salud FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='8' ";
-                    $sql.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' GROUP BY determinante_salud_cf.iditem_determinante_salud ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iditem_determinante_salud='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql_c.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql_c.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql_c.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='8' AND determinante_salud_cf.iditem_determinante_salud='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
+                                    <?php echo datos_torta(8, $det); ?>
             ]
         }]
     });
@@ -159,63 +112,7 @@ $(function () {
             type: 'pie',
             name: '% DE FAMILIAS',
             data: [
-                <?php
-                    $sql0 = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql0.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql0.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql0.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='9' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT determinante_salud_cf.iditem_determinante_salud FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='9' ";
-                    $sql.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' GROUP BY determinante_salud_cf.iditem_determinante_salud ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iditem_determinante_salud='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql_c.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql_c.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql_c.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='9' AND determinante_salud_cf.iditem_determinante_salud='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
+                                    <?php echo datos_torta(9, $det); ?>
             ]
         }]
     });
@@ -255,63 +152,7 @@ $(function () {
             type: 'pie',
             name: '% DE FAMILIAS',
             data: [
-                <?php
-                    $sql0 = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql0.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql0.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql0.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='10' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT determinante_salud_cf.iditem_determinante_salud FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='10' ";
-                    $sql.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' GROUP BY determinante_salud_cf.iditem_determinante_salud ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iditem_determinante_salud='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql_c.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql_c.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql_c.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='10' AND determinante_salud_cf.iditem_determinante_salud='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
+                                    <?php echo datos_torta(10, $det); ?>
             ]
         }]
     });
@@ -350,63 +191,7 @@ $(function () {
             type: 'pie',
             name: '% DE FAMILIAS',
             data: [
-                <?php
-                    $sql0 = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql0.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql0.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql0.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='11' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT determinante_salud_cf.iditem_determinante_salud FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='11' ";
-                    $sql.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' GROUP BY determinante_salud_cf.iditem_determinante_salud ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iditem_determinante_salud='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql_c.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql_c.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql_c.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='11' AND determinante_salud_cf.iditem_determinante_salud='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
+                                    <?php echo datos_torta(11, $det); ?>
             ]
         }]
     });
@@ -445,63 +230,7 @@ $(function () {
             type: 'pie',
             name: '% DE FAMILIAS',
             data: [
-                <?php
-                    $sql0 = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql0.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql0.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql0.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='12' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT determinante_salud_cf.iditem_determinante_salud FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='12' ";
-                    $sql.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' GROUP BY determinante_salud_cf.iditem_determinante_salud ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iditem_determinante_salud='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql_c.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql_c.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql_c.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='12' AND determinante_salud_cf.iditem_determinante_salud='$row[0]' ";
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
+                                    <?php echo datos_torta(12, $det); ?>
             ]
         }]
     });
@@ -540,63 +269,7 @@ $(function () {
             type: 'pie',
             name: '% DE FAMILIAS',
             data: [
-                <?php
-                    $sql0 = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql0.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql0.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql0.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='13' ";
-                    $result0 = mysqli_query($link,$sql0);
-                    $row0 = mysqli_fetch_array($result0);
-                    $total = $row0[0];
-
-                    $numero = 0;
-                    $sql = " SELECT determinante_salud_cf.iditem_determinante_salud FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='13' ";
-                    $sql.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' GROUP BY determinante_salud_cf.iditem_determinante_salud ";
-                    $result = mysqli_query($link,$sql);
-                    $conteo_tipo = mysqli_num_rows($result);
-
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                    $sql_t = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iditem_determinante_salud='$row[0]' ";
-                    $result_t = mysqli_query($link,$sql_t);
-                    $row_t = mysqli_fetch_array($result_t);
-
-                    $sql_c = " SELECT count(determinante_salud_cf.iddeterminante_salud_cf) FROM determinante_salud_cf, carpeta_familiar ";
-                    $sql_c.= " WHERE  determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-                    $sql_c.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-                    $sql_c.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='13' AND determinante_salud_cf.iditem_determinante_salud='$row[0]' ";   
-                    $result_c = mysqli_query($link,$sql_c);
-                    $row_c = mysqli_fetch_array($result_c);
-                    $conteo = $row_c[0];
-
-                    $p_conteo   = ($conteo*100)/$total;
-                    $porcentaje    = number_format($p_conteo, 2, '.', '');
-
-                    ?>
-
-                    ['<?php echo $row_t[1];?>', <?php echo $porcentaje;?>]
-
-                        <?php
-                        $numero++;
-                        if ($numero == $conteo_tipo) {
-                        echo "";
-                        }
-                        else {
-                        echo ",";
-                        }
-                        
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
+                                    <?php echo datos_torta(13, $det); ?>
             ]
         }]
     });
@@ -618,34 +291,7 @@ $(function () {
         xAxis: {
             categories: [
 
-                <?php 
-$numero = 0;
-$sql = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iddeterminante_salud='2' AND idcat_determinante_salud='14' ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1]; ?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+                 <?php echo columnas_categorias(14, $col); ?>
             ],
             crosshair: true
         },
@@ -671,81 +317,7 @@ Si no se encontraron resultados
         },
         series: [
 
-            <?php 
-$numero2 = 0;
-$sql2 = " SELECT determinante_salud_cf.valor_cf FROM determinante_salud_cf, carpeta_familiar ";
-$sql2.= " WHERE determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql2.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-$sql2.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='14'  ";
-$sql2.= " GROUP BY determinante_salud_cf.valor_cf ";
-$result2 = mysqli_query($link,$sql2);
-$total2 = mysqli_num_rows($result2);
- if ($row2 = mysqli_fetch_array($result2)){
-mysqli_field_seek($result2,0);
-while ($field2 = mysqli_fetch_field($result2)){
-} do {
-	?>
-
-{ name: '<?php  if ($row2[0] == '1') { echo "NO"; } else { echo "SI"; }?>',
-
-    data: [
-<?php 
-$numero3 = 0;
-$sql3 = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iddeterminante_salud='2' AND idcat_determinante_salud='14' ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
-
-<?php
-$sql_a =" SELECT count(determinante_salud_cf.valor_cf) FROM determinante_salud_cf, carpeta_familiar ";
-$sql_a.=" WHERE determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql_a.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-$sql_a.=" AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='14' ";
-$sql_a.=" AND determinante_salud_cf.iditem_determinante_salud='$row3[0]' AND determinante_salud_cf.valor_cf='$row2[0]' ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-?>
-<?php echo $row_a[0]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-
-        ]
-}
-
-<?php 
-$numero2++;
-if ($numero2 == $total2) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row2 = mysqli_fetch_array($result2));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+            <?php echo columnas_series(14, $col, 'NO', 'SI'); ?>
     
     ]
     });
@@ -767,34 +339,7 @@ $(function () {
         xAxis: {
             categories: [
 
-                <?php 
-$numero = 0;
-$sql = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iddeterminante_salud='2' AND idcat_determinante_salud='15' ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1]; ?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+                 <?php echo columnas_categorias(15, $col); ?>
             ],
             crosshair: true
         },
@@ -820,101 +365,43 @@ Si no se encontraron resultados
         },
         series: [
 
-            <?php 
-$numero2 = 0;
-$sql2 = " SELECT determinante_salud_cf.valor_cf FROM determinante_salud_cf, carpeta_familiar ";
-$sql2.= " WHERE determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql2.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-$sql2.= " AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='15'  ";
-$sql2.= " GROUP BY determinante_salud_cf.valor_cf ";
-$result2 = mysqli_query($link,$sql2);
-$total2 = mysqli_num_rows($result2);
- if ($row2 = mysqli_fetch_array($result2)){
-mysqli_field_seek($result2,0);
-while ($field2 = mysqli_fetch_field($result2)){
-} do {
-	?>
-
-{ name: '<?php  if ($row2[0] == '1') { echo "NO"; } else { echo "SI"; }?>',
-
-    data: [
-<?php 
-$numero3 = 0;
-$sql3 = " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iddeterminante_salud='2' AND idcat_determinante_salud='15' ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
-
-<?php
-$sql_a =" SELECT count(determinante_salud_cf.valor_cf) FROM determinante_salud_cf, carpeta_familiar ";
-$sql_a.=" WHERE determinante_salud_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-$sql_a.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idarea_influencia='$idarea_influencia' ";
-$sql_a.=" AND determinante_salud_cf.iddeterminante_salud='2' AND determinante_salud_cf.idcat_determinante_salud='15' ";
-$sql_a.=" AND determinante_salud_cf.iditem_determinante_salud='$row3[0]' AND determinante_salud_cf.valor_cf='$row2[0]' ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-?>
-<?php echo $row_a[0]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-
-        ]
-}
-
-<?php 
-$numero2++;
-if ($numero2 == $total2) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row2 = mysqli_fetch_array($result2));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
+            <?php echo columnas_series(15, $col, 'NO', 'SI'); ?>
     
     ]
     });
 });
 		</script>
 
-	</head>
-	<body>
 
 <script src="../js/highcharts.js"></script>
 <script src="../js/highcharts-3d.js"></script>
 <script src="../js/modules/exporting.js"></script>
 
+<?php echo det_mun_estilos(); ?>
+
 <div id="tipo_vivienda" style="height: 350px"></div>
+<?php echo tabla_torta(8, $det); ?>
+
 <div id="techo_vivienda" style="height: 350px"></div>
+<?php echo tabla_torta(9, $det); ?>
+
 <div id="paredes_vivienda" style="height: 350px"></div>
+<?php echo tabla_torta(10, $det); ?>
+
 <div id="pisos_vivienda" style="height: 350px"></div>
+<?php echo tabla_torta(11, $det); ?>
+
 <div id="revoque_paredes" style="height: 350px"></div>
+<?php echo tabla_torta(12, $det); ?>
+
 <div id="cuarto_cocina" style="height: 350px"></div>
+<?php echo tabla_torta(13, $det); ?>
+
 <div id="riesgos_externos" style="height: 350px"></div>
+<?php echo tabla_columnas(14, $col, 'NO', 'SI'); ?>
+
 <div id="riesgos_internos" style="height: 350px"></div>
+<?php echo tabla_columnas(15, $col, 'NO', 'SI'); ?>
+<?php echo det_nal_fin_carga(); ?>
 	</body>
 </html>

@@ -1,13 +1,20 @@
 <?php
 /* =====================================================================================
    Funciones compartidas por los reportes de determinantes de salud por MUNICIPIO
-   (determinante_*_mun.php) y por ESTABLECIMIENTO DE SALUD (determinante_*_est.php).
+   (determinante_*_mun.php), ESTABLECIMIENTO DE SALUD (determinante_*_est.php),
+   DEPARTAMENTO (determinante_*_dep.php), ÁREA DE INFLUENCIA (determinante_*_af.php),
+   MÉDICO OPERATIVO (determinante_*_op.php) y RED DE SALUD (determinante_*_red.php).
    El último parámetro $campo es la columna de carpeta_familiar que se filtra:
-   'idmunicipio' (por defecto) o 'idestablecimiento_salud'.
+   'idmunicipio' (por defecto), 'idestablecimiento_salud', 'iddepartamento',
+   'idarea_influencia', 'idusuario' (médico que registró la carpeta) o 'idred_salud'.
 
    Antes cada gráfico hacía 1 consulta de total + 1 de lista + 2 consultas por ítem
    (tortas) o 1 consulta por ítem y valor (columnas). Ahora: 1 consulta para todas las
    tortas y 1 para todas las columnas del reporte, con los MISMOS filtros que antes.
+
+   Unidad de conteo: FAMILIAS, no registros (igual que los reportes nacionales). Una familia con
+   la respuesta repetida cuenta una vez (su último registro). Las familias carpetizadas que no
+   respondieron no se muestran: el total y los % son sobre las familias con respuesta.
 
    STRAIGHT_JOIN: parte de las carpetas del municipio; si MySQL parte de
    determinante_salud_cf (~12 millones de filas) es varias veces más lento.
@@ -17,26 +24,85 @@
 
 /* Columna de filtro permitida (nunca se arma el SQL con un nombre de columna arbitrario) */
 function det_mun_campo($campo) {
-    return ($campo === 'idestablecimiento_salud') ? 'idestablecimiento_salud' : 'idmunicipio';
+    return in_array($campo, array('idestablecimiento_salud', 'iddepartamento', 'idarea_influencia', 'idusuario', 'idred_salud'), true) ? $campo : 'idmunicipio';
 }
 
-/* Conteo de registros por categoría e ítem (gráficos de torta) */
+/* Condición sobre carpeta_familiar: carpetas CONSOLIDADAS del municipio o establecimiento */
+function det_mun_condicion($id, $campo) {
+    return " c.estado = 'CONSOLIDADO' AND c." . det_mun_campo($campo) . " = " . (int)$id . " ";
+}
+
+/* Registros sobrantes de las carpetas consolidadas indicadas: todos menos el último de cada
+   respuesta. $por_item = false: una respuesta por categoría (tortas); true: una por ítem (columnas).
+   Devuelve 'cat-item' o 'cat-item-valor' => cantidad a restar. */
+function det_mun_sobrantes($link, $carpetas, $filtro, $por_item) {
+    $sobran = array();
+    $vistos = array();
+    foreach (array_chunk($carpetas, 5000) as $bloque) {
+        $result = mysqli_query($link, " SELECT STRAIGHT_JOIN d.idcarpeta_familiar, d.idcat_determinante_salud, d.iditem_determinante_salud, d.valor_cf
+                 FROM carpeta_familiar c
+                 INNER JOIN determinante_salud_cf d ON d.idcarpeta_familiar = c.idcarpeta_familiar
+                 WHERE c.idcarpeta_familiar IN (" . implode(',', $bloque) . ") AND c.estado = 'CONSOLIDADO' AND " . $filtro . ($por_item ? " AND d.valor_cf IS NOT NULL " : "") . "
+                 ORDER BY d.iddeterminante_salud_cf DESC ");
+        while ($r = mysqli_fetch_row($result)) {
+            $respuesta = $r[0] . '-' . $r[1] . ($por_item ? '-' . $r[2] : '');
+            if (!isset($vistos[$respuesta])) {
+                $vistos[$respuesta] = true; // el último registro es el que vale
+                continue;
+            }
+            $clave = $r[1] . '-' . $r[2] . ($por_item ? '-' . $r[3] : '');
+            $sobran[$clave] = (isset($sobran[$clave]) ? $sobran[$clave] : 0) + 1;
+        }
+    }
+    return $sobran;
+}
+
+/* Igual que det_mun_sobrantes, buscando antes las familias con la respuesta repetida */
+function det_mun_repetidos($link, $id, $campo, $filtro, $por_item) {
+    $result = mysqli_query($link, " SELECT STRAIGHT_JOIN c.idcarpeta_familiar
+             FROM carpeta_familiar c
+             INNER JOIN determinante_salud_cf d ON d.idcarpeta_familiar = c.idcarpeta_familiar
+             WHERE " . det_mun_condicion($id, $campo) . " AND " . $filtro . "
+             GROUP BY c.idcarpeta_familiar, d.idcat_determinante_salud" . ($por_item ? ", d.iditem_determinante_salud" : "") . "
+             HAVING COUNT(*) > 1 ");
+    $carpetas = array();
+    while ($r = mysqli_fetch_row($result)) {
+        $carpetas[(int)$r[0]] = (int)$r[0];
+    }
+    return det_mun_sobrantes($link, $carpetas, $filtro, $por_item);
+}
+
+/* Columnas: series de cada categoría, los valores de valor_cf presentes de menor a mayor.
+   $valores: categoría => (valor_cf => true) */
+function det_mun_series($c, $valores) {
+    foreach ($valores as $cat => $lista) {
+        ksort($lista);
+        $c[$cat]['valores'] = array_keys($lista);
+    }
+    return $c;
+}
+
+/* Familias por categoría e ítem (gráficos de torta) */
 function det_mun_tortas($link, $idmunicipio, $iddet, $cats, $campo = 'idmunicipio') {
     $d = array('items' => array(), 'total' => array(), 'nombres' => array());
+    $filtro = " d.iddeterminante_salud = " . (int)$iddet . " AND d.idcat_determinante_salud IN (" . implode(',', array_map('intval', $cats)) . ") ";
+    $sobran = det_mun_repetidos($link, $idmunicipio, $campo, $filtro, false);
     $sql = " SELECT STRAIGHT_JOIN d.idcat_determinante_salud, d.iditem_determinante_salud, COUNT(d.iddeterminante_salud_cf) AS conteo
              FROM carpeta_familiar c
              INNER JOIN determinante_salud_cf d ON d.idcarpeta_familiar = c.idcarpeta_familiar
-             WHERE c.estado = 'CONSOLIDADO' AND c." . det_mun_campo($campo) . " = '" . (int)$idmunicipio . "'
-               AND d.iddeterminante_salud = '" . (int)$iddet . "' AND d.idcat_determinante_salud IN (" . implode(',', array_map('intval', $cats)) . ")
+             WHERE " . det_mun_condicion($idmunicipio, $campo) . " AND " . $filtro . "
              GROUP BY d.idcat_determinante_salud, d.iditem_determinante_salud
              ORDER BY d.idcat_determinante_salud, d.iditem_determinante_salud ";
     $result = mysqli_query($link, $sql);
     $ids = array();
-    while ($r = mysqli_fetch_assoc($result)) {
-        $cat = (int)$r['idcat_determinante_salud'];
-        $d['items'][$cat][$r['iditem_determinante_salud']] = $r['conteo'];
-        $d['total'][$cat] = (isset($d['total'][$cat]) ? $d['total'][$cat] : 0) + $r['conteo'];
-        $ids[(int)$r['iditem_determinante_salud']] = true;
+    while ($r = mysqli_fetch_row($result)) {
+        $clave  = $r[0] . '-' . $r[1];
+        $conteo = (int)$r[2] - (isset($sobran[$clave]) ? $sobran[$clave] : 0);
+        if ($conteo <= 0) continue;
+        $cat = (int)$r[0];
+        $d['items'][$cat][$r[1]] = $conteo;
+        $d['total'][$cat] = (isset($d['total'][$cat]) ? $d['total'][$cat] : 0) + $conteo;
+        $ids[(int)$r[1]] = true;
     }
     if (count($ids) > 0) {
         $result = mysqli_query($link, " SELECT iditem_determinante_salud, item_determinante_salud FROM item_determinante_salud WHERE iditem_determinante_salud IN (" . implode(',', array_keys($ids)) . ") ");
@@ -79,12 +145,72 @@ function tabla_torta($cat, $d) {
     return $html . '</table>';
 }
 
-/* Conteo por categoría, ítem y valor_cf (gráficos de columnas SI/NO).
-   - Categorías del eje X: la MISMA consulta de ítems que antes (mismo orden).
-   - Series: los valores de valor_cf presentes en el municipio, ordenados como el
-     GROUP BY anterior (NULL primero, luego de menor a mayor).
-   - Dato de la serie v para un ítem: registros con valor_cf = v (antes valor_cf='v';
-     para v NULL eso comparaba con '' = 0, se mantiene igual). */
+/* ¿Existe el índice en determinante_salud_cf? (FORCE INDEX da error si falta) */
+function det_mun_existe_indice($link, $indice) {
+    $result = mysqli_query($link, " SHOW INDEX FROM determinante_salud_cf WHERE Key_name = '" . $indice . "' ");
+    return $result && mysqli_num_rows($result) > 0;
+}
+
+/* Registros por categoría, ítem y valor_cf: filas [cat, item, valor, cantidad].
+   valor_cf no está en el índice por carpeta y leerlo fila por fila es muy lento en un
+   departamento grande (44-60 s con ~74 mil familias). En ese caso se cruzan dos índices sin leer
+   la tabla (3-7 s): se marcan los registros del departamento y se cuentan recorriendo
+   idx_dscf_det_cat_item_valor. Las marcas usan 1 byte por registro (~12 MB). */
+function det_mun_conteo_valores($link, $id, $campo, $filtro) {
+    $desde = " FROM carpeta_familiar c
+             INNER JOIN determinante_salud_cf d ON d.idcarpeta_familiar = c.idcarpeta_familiar
+             WHERE " . det_mun_condicion($id, $campo) . " AND " . $filtro;
+    $filas = array();
+
+    if (!in_array($campo, array('iddepartamento', 'idred_salud'), true)
+        || !det_mun_existe_indice($link, 'idx_dscf_det_cat_item_valor')
+        || !det_mun_existe_indice($link, 'idx_dscf_carpeta_det_cat_item')
+        || det_mun_total_familias($link, $id, $campo) <= 10000) {
+        $result = mysqli_query($link, " SELECT STRAIGHT_JOIN d.idcat_determinante_salud, d.iditem_determinante_salud, d.valor_cf, COUNT(*) " . $desde . " AND d.valor_cf IS NOT NULL
+             GROUP BY d.idcat_determinante_salud, d.iditem_determinante_salud, d.valor_cf ");
+        while ($r = mysqli_fetch_row($result)) {
+            $filas[] = $r;
+        }
+        return $filas;
+    }
+
+    // El máximo se lee antes: los registros agregados después no se cuentan
+    $r = mysqli_fetch_row(mysqli_query($link, " SELECT MAX(iddeterminante_salud_cf) FROM determinante_salud_cf "));
+    $max = (int)$r[0];
+    $marcas = str_repeat("\0", $max + 1);
+    $result = mysqli_query($link, " SELECT STRAIGHT_JOIN d.iddeterminante_salud_cf " . $desde, MYSQLI_USE_RESULT);
+    while ($r = mysqli_fetch_row($result)) {
+        if ($r[0] <= $max) $marcas[(int)$r[0]] = "\1";
+    }
+    mysqli_free_result($result);
+
+    $conteo = array();
+    $result = mysqli_query($link, " SELECT d.iddeterminante_salud_cf, d.idcat_determinante_salud, d.iditem_determinante_salud, d.valor_cf
+             FROM determinante_salud_cf d FORCE INDEX (idx_dscf_det_cat_item_valor)
+             WHERE " . $filtro . " AND d.valor_cf IS NOT NULL ", MYSQLI_USE_RESULT);
+    while ($r = mysqli_fetch_row($result)) {
+        if ($r[0] <= $max && $marcas[(int)$r[0]] === "\1") {
+            $clave = $r[1] . '|' . $r[2] . '|' . $r[3];
+            $conteo[$clave] = (isset($conteo[$clave]) ? $conteo[$clave] : 0) + 1;
+        }
+    }
+    mysqli_free_result($result);
+    foreach ($conteo as $clave => $cantidad) {
+        $filas[] = array_merge(explode('|', $clave), array($cantidad));
+    }
+    return $filas;
+}
+
+/* Total de familias carpetizadas del municipio, establecimiento o departamento */
+function det_mun_total_familias($link, $id, $campo) {
+    $result = mysqli_query($link, " SELECT COUNT(c.idcarpeta_familiar) FROM carpeta_familiar c WHERE " . det_mun_condicion($id, $campo));
+    $r = mysqli_fetch_row($result);
+    return (int)$r[0];
+}
+
+/* Familias por categoría, ítem y valor_cf (gráficos de columnas SI/NO).
+   Categorías del eje X: los ítems del catálogo. Series: los valores de valor_cf presentes,
+   de menor a mayor. */
 function det_mun_columnas($link, $idmunicipio, $iddet, $cats, $campo = 'idmunicipio') {
     $c = array();
     foreach ($cats as $cat) {
@@ -95,32 +221,18 @@ function det_mun_columnas($link, $idmunicipio, $iddet, $cats, $campo = 'idmunici
             $c[$cat]['categorias'][] = $r;
         }
     }
-    $sql = " SELECT STRAIGHT_JOIN d.idcat_determinante_salud, d.iditem_determinante_salud, d.valor_cf, COUNT(d.valor_cf) AS conteo
-             FROM carpeta_familiar c
-             INNER JOIN determinante_salud_cf d ON d.idcarpeta_familiar = c.idcarpeta_familiar
-             WHERE c.estado = 'CONSOLIDADO' AND c." . det_mun_campo($campo) . " = '" . (int)$idmunicipio . "'
-               AND d.iddeterminante_salud = '" . (int)$iddet . "' AND d.idcat_determinante_salud IN (" . implode(',', array_map('intval', $cats)) . ")
-             GROUP BY d.idcat_determinante_salud, d.iditem_determinante_salud, d.valor_cf ";
-    $result = mysqli_query($link, $sql);
+    $filtro = " d.iddeterminante_salud = " . (int)$iddet . " AND d.idcat_determinante_salud IN (" . implode(',', array_map('intval', $cats)) . ") ";
+    $sobran = det_mun_repetidos($link, $idmunicipio, $campo, $filtro, true);
+    $filas = det_mun_conteo_valores($link, $idmunicipio, $campo, $filtro);
     $valores = array();
-    while ($r = mysqli_fetch_assoc($result)) {
-        $cat = (int)$r['idcat_determinante_salud'];
-        $v = $r['valor_cf'];
-        $valores[$cat][$v === null ? 'NULL' : $v] = $v;
-        if ($v !== null) {
-            $c[$cat]['conteo'][$r['iditem_determinante_salud']][(int)$v] = $r['conteo'];
-        }
+    foreach ($filas as $r) {
+        $clave  = $r[0] . '-' . $r[1] . '-' . $r[2];
+        $conteo = (int)$r[3] - (isset($sobran[$clave]) ? $sobran[$clave] : 0);
+        if ($conteo <= 0) continue;
+        $c[(int)$r[0]]['conteo'][$r[1]][(int)$r[2]] = $conteo;
+        $valores[(int)$r[0]][(int)$r[2]] = true;
     }
-    foreach ($valores as $cat => $lista) {
-        $lista = array_values($lista);
-        usort($lista, function ($a, $b) {
-            if ($a === null) return $b === null ? 0 : -1;
-            if ($b === null) return 1;
-            return (int)$a - (int)$b;
-        });
-        $c[$cat]['valores'] = $lista;
-    }
-    return $c;
+    return det_mun_series($c, $valores);
 }
 
 /* Cantidad de registros de un ítem con un valor (0 si no hay) */

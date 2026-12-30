@@ -9,11 +9,14 @@ $gestion                = date("Y");
 $fecha_r = explode('-',$fecha);
 $f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
 
-$iddepartamento = $_GET['iddepartamento'];
+$iddepartamento = isset($_GET['iddepartamento']) ? (int)$_GET['iddepartamento'] : 0;
 
 $sql_dep = " SELECT iddepartamento, departamento FROM departamento WHERE iddepartamento='$iddepartamento' ";
 $result_dep = mysqli_query($link,$sql_dep);
 $row_dep = mysqli_fetch_array($result_dep);
+
+include("determinantes_nal_funciones.php"); // pantalla de carga
+include("socioeconomica_funciones.php");
 
 ?>
 <!DOCTYPE HTML>
@@ -26,6 +29,39 @@ $row_dep = mysqli_fetch_array($result_dep);
 		<style type="text/css">
 ${demo.css}
 		</style>
+	</head>
+	<body>
+<?php
+det_nal_cargando('CARACTERÍSTICAS SOCIOECONÓMICAS');
+
+/* Ítems socioeconómicos, en el orden del gráfico y de la tabla */
+$items = array();
+$result = mysqli_query($link," SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ");
+while ($row = mysqli_fetch_row($result)) { $items[] = $row; }
+
+/* Familias por respuesta e ítem; cada respuesta (NO, SI) es una serie del gráfico */
+$conteos = socio_conteos($link, $iddepartamento);
+
+/* Resumen del departamento en una consulta (antes: una por dato).
+   MAX(x IS NULL) cuenta las carpetas sin ese dato como un grupo más, igual que el GROUP BY anterior */
+$sql_res =" SELECT COUNT(idcarpeta_familiar), COUNT(DISTINCT idmunicipio) + MAX(idmunicipio IS NULL), ";
+$sql_res.=" COUNT(DISTINCT idestablecimiento_salud) + MAX(idestablecimiento_salud IS NULL), ";
+$sql_res.=" COUNT(DISTINCT idusuario) + MAX(idusuario IS NULL) ";
+$sql_res.=" FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='$iddepartamento' ";
+$result_res = mysqli_query($link,$sql_res);
+$row_res = mysqli_fetch_row($result_res);
+$total_cf         = (int)$row_res[0];
+$municipios       = (int)$row_res[1];
+$establecimientos = (int)$row_res[2];
+$personal         = (int)$row_res[3];
+
+$sql_int =" SELECT STRAIGHT_JOIN count(integrante_cf.idintegrante_cf) FROM carpeta_familiar ";
+$sql_int.=" INNER JOIN integrante_cf ON integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
+$sql_int.=" WHERE carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.iddepartamento='$iddepartamento' ";
+$result_int = mysqli_query($link,$sql_int);
+$row_int = mysqli_fetch_row($result_int);
+$integrantes = $row_int[0];
+?>
 		<script type="text/javascript">
 $(function () {
     $('#container').highcharts({
@@ -41,33 +77,10 @@ $(function () {
         xAxis: {
             categories: [
 
-                <?php 
-$numero = 0;
-$sql = " SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1]; ?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
+                <?php
+$cats = array();
+foreach ($items as $it) { $cats[] = "'".$it[1]."'"; }
+echo implode(",\n                ", $cats);
 ?>
             ],
             crosshair: true
@@ -95,86 +108,20 @@ Si no se encontraron resultados
         series: [
 
 
-            <?php 
-$numero2 = 0;
-$sql2 = " SELECT socio_economica_cf.valor FROM socio_economica_cf, carpeta_familiar";
-$sql2.= " WHERE socio_economica_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-$sql2.= " AND carpeta_familiar.iddepartamento='$iddepartamento' GROUP BY socio_economica_cf.valor ";
-$result2 = mysqli_query($link,$sql2);
-$total2 = mysqli_num_rows($result2);
- if ($row2 = mysqli_fetch_array($result2)){
-mysqli_field_seek($result2,0);
-while ($field2 = mysqli_fetch_field($result2)){
-} do {
-	?>
-
-{ name: '<?php  echo $row2[0]; ?>',
-
-    data: [
-<?php 
-$numero3 = 0;
-$sql3 = " SELECT idsocio_economica, socio_economica FROM socio_economica ORDER BY idsocio_economica ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
- if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-	?>
- 
-<?php
-$sql_a =" SELECT COUNT(socio_economica_cf.valor) FROM socio_economica_cf, carpeta_familiar ";
-$sql_a.=" WHERE socio_economica_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar AND carpeta_familiar.estado='CONSOLIDADO' ";
-$sql_a.=" AND carpeta_familiar.iddepartamento='$iddepartamento' ";
-$sql_a.=" AND socio_economica_cf.idsocio_economica='$row3[0]' AND socio_economica_cf.valor='$row2[0]' ";
-$result_a = mysqli_query($link,$sql_a);
-$row_a = mysqli_fetch_array($result_a);
-?>
-<?php echo $row_a[0]; ?>
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
+            <?php
+$series = array();
+foreach (array_keys($conteos) as $valor) {
+    $datos = array();
+    foreach ($items as $it) { $datos[] = conteo_socio($conteos, $valor, $it[0]); }
+    $series[] = "{ name: '".$valor."', data: [".implode(", ", $datos)."] }";
 }
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-
-
-        ]
-}
-
-<?php 
-$numero2++;
-if ($numero2 == $total2) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row2 = mysqli_fetch_array($result2));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
+echo implode(",\n            ", $series);
 ?>
     
     ]
     });
 });
 		</script>
-	</head>
-	<body>
 <script src="../js/highcharts.js"></script>
 <script src="../js/modules/exporting.js"></script>
 
@@ -189,29 +136,9 @@ Si no se encontraron resultados
     </tr>
 <?php
             $numero = 1;
-            $sql = " SELECT idsocio_economica, socio_economica FROM socio_economica ";
-            $result = mysqli_query($link,$sql);
-            if ($row = mysqli_fetch_array($result)){
-            mysqli_field_seek($result,0);
-            while ($field = mysqli_fetch_field($result)){
-            } do {
-
-            $sql_si = " SELECT count(socio_economica_cf.valor) FROM socio_economica_cf, carpeta_familiar ";
-            $sql_si.= " WHERE  socio_economica_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-            $sql_si.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.iddepartamento='$iddepartamento' ";
-            $sql_si.= " AND socio_economica_cf.idsocio_economica='$row[0]' AND socio_economica_cf.valor='SI'  ";
-            $result_si = mysqli_query($link,$sql_si);
-            $row_si = mysqli_fetch_array($result_si);
-            $res_si = $row_si[0];
-
-            $sql_no = " SELECT count(socio_economica_cf.valor) FROM socio_economica_cf, carpeta_familiar ";
-            $sql_no.= " WHERE socio_economica_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar ";
-            $sql_no.= " AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.iddepartamento='$iddepartamento' ";
-            $sql_no.= " AND socio_economica_cf.idsocio_economica='$row[0]' AND socio_economica_cf.valor='NO'  ";
-            $result_no = mysqli_query($link,$sql_no);
-            $row_no = mysqli_fetch_array($result_no);
-            $res_no = $row_no[0];
-
+            foreach ($items as $row) {
+            $res_si = conteo_socio($conteos, 'SI', $row[0]);
+            $res_no = conteo_socio($conteos, 'NO', $row[0]);
             ?>
                 <tr>
                     <td width="21" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero;?></td>
@@ -221,55 +148,21 @@ Si no se encontraron resultados
                     </tr> 
 
                 <?php
-                $numero++;                    
-            } while ($row = mysqli_fetch_array($result));
-            } else {
-            /*
-            Si no se encontraron resultados
-            */
+                $numero++;
             }
             ?>
     </table>
 
+<span style="font-family: Arial; font-size: 12px;"><h4 align="center">TOTAL DE CARPETAS FAMILIARES DEPARTAMENTO = <?php echo $total_cf;?> </h4></span>
 
-<?php
-$sql_cf =" SELECT count(idcarpeta_familiar) FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='$iddepartamento'  ";
-$result_cf = mysqli_query($link,$sql_cf);
-$row_cf = mysqli_fetch_array($result_cf);  
-$total_cf = $row_cf[0];
-?>
+<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE MUNICIPIOS DEL DEPARTAMENTO= <?php echo $municipios;?> </h4></span>
 
-<span style="font-family: Arial; font-size: 12px;"><h4 align="center">TOTAL DE CARPETAS FAMILIARES DEPARTAMENTO = <?php echo $total_cf;?> </h4></spam>
+<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE ESTABLECIMIENTOS DE SALUD EN EL DEPARTAMENTO = <?php echo $establecimientos;?> </h4></span>
 
-<?php
-$sql_p = " SELECT idmunicipio FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='$iddepartamento' GROUP BY idmunicipio  ";
-$result_p = mysqli_query($link,$sql_p);
-$municipios = mysqli_num_rows($result_p);  
-?>
-<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE MUNICIPIOS DEL DEPARTAMENTO= <?php echo $municipios;?> </h4></spam>
+<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE INTEGRANTES DE FAMILIA REGISTRADOS EN EL DEPARTAMENTO= <?php echo $integrantes;?> </h4></span>
 
-<?php
-$sql_mun =" SELECT idestablecimiento_salud FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='$iddepartamento' GROUP BY idestablecimiento_salud ";
-$result_mun = mysqli_query($link,$sql_mun);
-$establecimientos = mysqli_num_rows($result_mun);  
-?>
-<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE ESTABLECIMIENTOS DE SALUD EN EL DEPARTAMENTO = <?php echo $establecimientos;?> </h4></spam>
+<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE PERSONAL SAFCI EN EL DEPARTAMENTO = <?php echo $personal;?> </h4></span>
 
-<?php
-$sql_int =" SELECT count(integrante_cf.idintegrante_cf) FROM integrante_cf, carpeta_familiar WHERE integrante_cf.idcarpeta_familiar=carpeta_familiar.idcarpeta_familiar  ";
-$sql_int.=" AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.iddepartamento='$iddepartamento' ";
-$result_int = mysqli_query($link,$sql_int);
-$row_int = mysqli_fetch_array($result_int);  
-$integrantes = $row_int[0];
-?>
-<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE INTEGRANTES DE FAMILIA REGISTRADOS EN EL DEPARTAMENTO= <?php echo $integrantes;?> </h4></spam>
-
-<?php
-$sql_per = " SELECT idusuario FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento='$iddepartamento' GROUP BY idusuario  ";
-$result_per = mysqli_query($link,$sql_per);
-$personal = mysqli_num_rows($result_per);  
-?>
-<span style="font-family: Arial; font-size: 12px;"><h4 align="center">N° DE PERSONAL SAFCI EN EL DEPARTAMENTO = <?php echo $personal;?> </h4></spam>
-
+<?php echo det_nal_fin_carga(); ?>
 	</body>
 </html>

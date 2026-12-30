@@ -1,7 +1,7 @@
 -- =====================================================================================
 -- ÍNDICES DE OPTIMIZACIÓN PARA REPORTES - SISTEMA MEDI-SAFCI
 -- Fecha: 2026-12-17 (índice 7 agregado el 2026-12-18, índice 8 el 2026-12-23,
---        índice 9 el 2026-12-28, índice 10 el 2026-12-29)
+--        índice 9 el 2026-12-28, índice 10 el 2026-12-29, índice 11 el 2026-12-30)
 --
 -- Acelera: pirámides poblacionales, sala situacional (departamental y municipal),
 --          estimaciones poblacionales (municipal, departamental, nacional y sus Excel)
@@ -175,7 +175,22 @@ SET @sql := IF(@existe = 0,
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- -------------------------------------------------------------------------------------
--- Verificación: debe listar los 10 índices
+-- 11) determinante_salud_cf (iddeterminante_salud, idcat_determinante_salud,
+--     iditem_determinante_salud, valor_cf)
+--     Determinantes de salud a nivel nacional con respuestas SI/NO (determinante_estructura_vivienda_nal
+--     y determinante_salud_alimentaria_nal): cuenta por valor_cf leyendo solo el índice.
+--     Tabla grande (~12 millones de filas): en local tardó 30 segundos y ocupa ~360 MB.
+-- -------------------------------------------------------------------------------------
+SET @existe := (SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = DATABASE() AND table_name = 'determinante_salud_cf'
+                  AND index_name = 'idx_dscf_det_cat_item_valor');
+SET @sql := IF(@existe = 0,
+    'ALTER TABLE determinante_salud_cf ADD INDEX idx_dscf_det_cat_item_valor (iddeterminante_salud, idcat_determinante_salud, iditem_determinante_salud, valor_cf)',
+    'SELECT ''idx_dscf_det_cat_item_valor ya existe: se omite'' AS mensaje');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- -------------------------------------------------------------------------------------
+-- Verificación: debe listar los 11 índices
 -- -------------------------------------------------------------------------------------
 SELECT table_name AS tabla, index_name AS indice,
        GROUP_CONCAT(column_name ORDER BY seq_in_index) AS columnas
@@ -184,7 +199,8 @@ WHERE table_schema = DATABASE()
   AND index_name IN ('idx_icf_carpeta_estado', 'idx_cf_mun_estado_usuario', 'idx_cf_area_estado',
                      'idx_cf_est_estado', 'idx_icf_carpeta_nom_edad', 'idx_nom_id_genero',
                      'idx_dscf_det_cat_item', 'idx_dscf_carpeta_det_cat_item',
-                     'idx_re_notif_sosp_gest_cifra', 'idx_ifr_factor_integrante')
+                     'idx_re_notif_sosp_gest_cifra', 'idx_ifr_factor_integrante',
+                     'idx_dscf_det_cat_item_valor')
 GROUP BY table_name, index_name
 ORDER BY table_name, index_name;
 
@@ -201,3 +217,4 @@ ORDER BY table_name, index_name;
 -- ALTER TABLE determinante_salud_cf DROP INDEX idx_dscf_carpeta_det_cat_item;
 -- ALTER TABLE registro_enfermedad   DROP INDEX idx_re_notif_sosp_gest_cifra;
 -- ALTER TABLE integrante_factor_riesgo DROP INDEX idx_ifr_factor_integrante;
+-- ALTER TABLE determinante_salud_cf DROP INDEX idx_dscf_det_cat_item_valor;
