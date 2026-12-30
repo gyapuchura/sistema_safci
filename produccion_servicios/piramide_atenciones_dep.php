@@ -2,33 +2,75 @@
 <?php include("../inc.config.php");?>
 <?php
 date_default_timezone_set('America/La_Paz');
-$fecha_ram	    = date("Ymd");
-$fecha 		    = date("Y-m-d");
-$gestion        = date("Y");
 
-$fecha_r = explode('-',$fecha);
-$f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
+/* Solo se aceptan fechas AAAA-MM-DD (evita inyección SQL) */
+$inicio       = isset($_GET['inicio']) && is_string($_GET['inicio']) ? $_GET['inicio'] : '';
+$finalizacion = isset($_GET['finalizacion']) && is_string($_GET['finalizacion']) ? $_GET['finalizacion'] : '';
+if (!preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $inicio) || !preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $finalizacion)) {
+    exit('Rango de fechas no v&aacute;lido.');
+}
+$f_inicio       = implode('/', array_reverse(explode('-', $inicio)));
+$f_finalizacion = implode('/', array_reverse(explode('-', $finalizacion)));
 
-$inicio         = $_GET['inicio'];
-$finalizacion   = $_GET['finalizacion'];
-$iddepartamento = $_GET['iddepartamento'];
+/* Departamento */
+$iddepartamento = isset($_GET['iddepartamento']) && is_string($_GET['iddepartamento']) ? (int)$_GET['iddepartamento'] : 0;
+$result = mysqli_query($link, " SELECT departamento FROM departamento WHERE iddepartamento = $iddepartamento ");
+$row_dep = mysqli_fetch_row($result);
+if (!$row_dep) { exit('Departamento no v&aacute;lido.'); }
+$departamento = $row_dep[0];
 
-$sql_dep = " SELECT iddepartamento, departamento FROM departamento WHERE iddepartamento='$iddepartamento' ";
-$result_dep = mysqli_query($link,$sql_dep);
-$row_dep = mysqli_fetch_array($result_dep);
+/* Grupos etáreos */
+$grupos = array();
+$result = mysqli_query($link, " SELECT grupo_etareo_cf, min, max FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ");
+while ($row = mysqli_fetch_row($result)) {
+    $grupos[] = array('nombre' => $row[0], 'min' => (int)$row[1], 'max' => (int)$row[2], 'm' => 0, 'f' => 0);
+}
 
-$fecha_i = explode('-',$inicio);
-$f_inicio = $fecha_i[2].'/'.$fecha_i[1].'/'.$fecha_i[0];
+/* PERSONAS distintas (idnombre) con atención preventiva (diagnóstico CIE Z) en el rango de fechas de atencion_psafci,
+   en el departamento donde se registró la atención. Mismo criterio que piramide_atenciones_nal.php.
+   - atencion_psafci.edad es VARCHAR: se convierte a número (edad + 0). Comparada como texto, '35' caía entre '0' y '4'.
+   - Cada persona cuenta UNA vez, con su edad en la última atención del rango (la mayor), aunque cumpla años en él. */
+$sql = " SELECT p.edad, n.idgenero, COUNT(*) FROM (
+             SELECT a.idnombre, MAX(IF(a.edad REGEXP '^[0-9]+$', a.edad + 0, NULL)) AS edad
+             FROM atencion_psafci a
+             JOIN diagnostico_psafci d ON d.idatencion_psafci = a.idatencion_psafci
+             JOIN patologia pa ON pa.idpatologia = d.idpatologia
+             WHERE a.fecha_registro BETWEEN '$inicio' AND '$finalizacion' AND pa.cie LIKE '%Z%'
+               AND a.iddepartamento = $iddepartamento
+             GROUP BY a.idnombre ) p
+         JOIN nombre n ON n.idnombre = p.idnombre
+         GROUP BY p.edad, n.idgenero ";
+$result = mysqli_query($link, $sql);
+if (!$result) { exit('No se pudo calcular la poblaci&oacute;n beneficiaria.'); }
 
-$fecha_f = explode('-',$finalizacion);
-$f_finalizacion = $fecha_f[2].'/'.$fecha_f[1].'/'.$fecha_f[0];
+$total_m = 0; $total_f = 0; $sin_clasificar = 0; $mayor = 0;
+while ($row = mysqli_fetch_row($result)) {
+    $sexo = $row[1] == 2 ? 'm' : ($row[1] == 1 ? 'f' : '');
+    $ubicado = false;
+    if ($row[0] !== null && $sexo != '') {
+        foreach ($grupos as $k => $g) {
+            if ($row[0] >= $g['min'] && $row[0] <= $g['max']) {
+                $grupos[$k][$sexo] += (int)$row[2];
+                $mayor = max($mayor, $grupos[$k][$sexo]);
+                $ubicado = true;
+                break;
+            }
+        }
+    }
+    if (!$ubicado) { $sin_clasificar += (int)$row[2]; }
+    elseif ($sexo == 'm') { $total_m += (int)$row[2]; }
+    else { $total_f += (int)$row[2]; }
+}
 
-$sqlav = " SELECT count(idatencion_psafci) FROM atencion_psafci WHERE iddepartamento='$iddepartamento' AND fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-$resultav = mysqli_query($link,$sqlav);
-$rowav = mysqli_fetch_array($resultav);
+$categorias = array(); $masculino = array(); $femenino = array();
+foreach ($grupos as $g) {
+    $categorias[] = $g['nombre'];
+    $masculino[]  = -1 * $g['m'];
+    $femenino[]   = $g['f'];
+}
 
-$regulador = $rowav[0]/10;
-
+/* Límite del eje: total/10, o la barra más larga si no cabe (antes se cortaba) */
+$regulador = max(($total_m + $total_f) / 10, ceil($mayor * 1.05), 1);
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -45,38 +87,14 @@ $regulador = $rowav[0]/10;
 
 		<script type="text/javascript">
         $(function () {
-            var categories = [
-                    <?php
-                    $numero = 0;
-                    $sql = " SELECT idgrupo_etareo_cf, grupo_etareo_cf FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ";
-                    $result = mysqli_query($link,$sql);
-                    $total = mysqli_num_rows($result);
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-                    ?>
-                    '<?php echo $row[1];?>'
-
-                        <?php    
-                        $numero++;
-                        if ($numero == $total) { echo "";} else {echo ",";}
-
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
-        ];
+            var categories = <?php echo json_encode($categorias, JSON_UNESCAPED_UNICODE);?>;
     $(document).ready(function () {
         $('#container').highcharts({
             chart: {
                 type: 'bar'
             },
             title: {
-                text: 'POBLACIÓN BENEFICIARIA - ATENCIONES PREVENTIVAS - <?php echo $row_dep[1];?>'
+                text: 'POBLACIÓN BENEFICIARIA - ATENCIONES PREVENTIVAS - <?php echo $departamento;?>'
             },
             subtitle: {
                 text: 'Fuente: Sistema Integrado MEDI-SAFCI del <?php echo $f_inicio;?> al <?php echo $f_finalizacion;?>'
@@ -100,9 +118,10 @@ $regulador = $rowav[0]/10;
                 title: {
                     text: null
                 },
+                allowDecimals: false,
                 labels: {
                     formatter: function () {
-                        return (Math.abs(this.value) / 100) + 'x100';
+                        return Highcharts.numberFormat(Math.abs(this.value), 0);
                     }
                 },
                 min: -<?php echo $regulador;?>,
@@ -124,76 +143,10 @@ $regulador = $rowav[0]/10;
 
             series: [{
                 name: 'MASCULINO',
-                data: [
-                    <?php
-                    $numero2 = 0;
-                    $sql2 = " SELECT idgrupo_etareo_cf, grupo_etareo_cf, min, max FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ";
-                    $result2 = mysqli_query($link,$sql2);
-                    $total2 = mysqli_num_rows($result2);
-                    if ($row2 = mysqli_fetch_array($result2)){
-                    mysqli_field_seek($result2,0);
-                    while ($field2 = mysqli_fetch_field($result2)){
-                    } do {
-                    ?>
-
-                    <?php
-                    $sql_ma = " SELECT count(distinct atencion_psafci.idnombre) FROM diagnostico_psafci, patologia, atencion_psafci, nombre WHERE atencion_psafci.idnombre=nombre.idnombre ";
-                    $sql_ma.= " AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci AND diagnostico_psafci.idpatologia=patologia.idpatologia AND patologia.cie LIKE '%Z%' AND atencion_psafci.iddepartamento='$iddepartamento' ";
-                    $sql_ma.= " AND nombre.idgenero='2' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' AND atencion_psafci.edad BETWEEN '$row2[2]' AND '$row2[3]' ";
-                    $result_ma = mysqli_query($link,$sql_ma);
-                    $row_ma = mysqli_fetch_array($result_ma);
-                    $cifra_masculino = $row_ma[0];
-                    ?>
-                                <?php echo "-".$cifra_masculino; ?>
-
-                        <?php    
-                        $numero2++;
-                        if ($numero2 == $total2) { echo "";} else {echo ",";}
-
-                    } while ($row2 = mysqli_fetch_array($result2));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>                   
-                ]
+                data: <?php echo json_encode($masculino, JSON_UNESCAPED_UNICODE);?>
             }, {
                 name: 'FEMENINO',
-                data: [
-                    <?php
-                        $numero3 = 0;
-                        $sql3 = " SELECT idgrupo_etareo_cf, grupo_etareo_cf, min, max FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ";
-                        $result3 = mysqli_query($link,$sql3);
-                        $total3 = mysqli_num_rows($result3);
-                        if ($row3 = mysqli_fetch_array($result3)){
-                        mysqli_field_seek($result3,0);
-                        while ($field3 = mysqli_fetch_field($result3)){
-                        } do {
-                        ?>
-                        <?php
-
-                        $sql_fe = " SELECT count(distinct atencion_psafci.idnombre) FROM diagnostico_psafci, patologia, atencion_psafci, nombre WHERE atencion_psafci.idnombre=nombre.idnombre ";
-                        $sql_fe.= " AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci AND diagnostico_psafci.idpatologia=patologia.idpatologia AND patologia.cie LIKE '%Z%' AND atencion_psafci.iddepartamento='$iddepartamento' ";
-                        $sql_fe.= " AND nombre.idgenero='1' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' AND atencion_psafci.edad BETWEEN '$row3[2]' AND '$row3[3]' ";
-                        $result_fe = mysqli_query($link,$sql_fe);
-                        $row_fe = mysqli_fetch_array($result_fe);
-                        $cifra_femenino = $row_fe[0];
-                        ?>
-                                    <?php echo $cifra_femenino; ?>
-
-                            <?php    
-                            $numero3++;
-                            if ($numero3 == $total3) { echo "";} else {echo ",";}
-
-                        } while ($row3 = mysqli_fetch_array($result3));
-                        } else {
-                        /*
-                        Si no se encontraron resultados
-                        */
-                        }
-                        ?>                   
-                ]
+                data: <?php echo json_encode($femenino, JSON_UNESCAPED_UNICODE);?>
             }]
         });
     });
@@ -262,45 +215,22 @@ $regulador = $rowav[0]/10;
         <td width="115" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">MASCULINO</span></td>
         <td width="115" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">FEMENINO</span></td>
     </tr>
-                <?php
-                    $numero = 1;
-                    $sql = " SELECT idgrupo_etareo_cf, grupo_etareo_cf, min, max FROM grupo_etareo_cf ORDER BY idgrupo_etareo_cf ";                 
-                    $result = mysqli_query($link,$sql);
-                    if ($row = mysqli_fetch_array($result)){
-                    mysqli_field_seek($result,0);
-                    while ($field = mysqli_fetch_field($result)){
-                    } do {
-
-                        $sql_m = " SELECT count(distinct atencion_psafci.idnombre) FROM diagnostico_psafci, patologia, atencion_psafci, nombre WHERE atencion_psafci.idnombre=nombre.idnombre ";
-                        $sql_m.= " AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci AND diagnostico_psafci.idpatologia=patologia.idpatologia AND patologia.cie LIKE '%Z%' AND atencion_psafci.iddepartamento='$iddepartamento' ";
-                        $sql_m.= " AND nombre.idgenero='2' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' AND atencion_psafci.edad BETWEEN '$row[2]' AND '$row[3]' ";
-                        $result_m = mysqli_query($link,$sql_m);
-                        $row_m = mysqli_fetch_array($result_m);
-
-                        $sql_f = " SELECT count(distinct atencion_psafci.idnombre) FROM diagnostico_psafci, patologia, atencion_psafci, nombre WHERE atencion_psafci.idnombre=nombre.idnombre ";
-                        $sql_f.= " AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci AND diagnostico_psafci.idpatologia=patologia.idpatologia AND patologia.cie LIKE '%Z%' AND atencion_psafci.iddepartamento='$iddepartamento' ";
-                        $sql_f.= " AND nombre.idgenero='1' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' AND atencion_psafci.edad BETWEEN '$row[2]' AND '$row[3]' ";
-                        $result_f = mysqli_query($link,$sql_f);
-                        $row_f = mysqli_fetch_array($result_f);
-                ?>
-                        <tr>
-                            <td bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero;?></td>
-                            <td align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $row[1];?></td>
-                            <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $row_m[0];?></td>
-                            <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $row_f[0];?></td>
-                            </tr> 
-
-                        <?php
-                        $numero++;                    
-                    } while ($row = mysqli_fetch_array($result));
-                    } else {
-                    /*
-                    Si no se encontraron resultados
-                    */
-                    }
-                    ?>
-            </table>
-
+<?php foreach ($grupos as $k => $g) { ?>
+    <tr>
+        <td bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $k + 1;?></td>
+        <td align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $g['nombre'];?></td>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $g['m'];?></td>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $g['f'];?></td>
+    </tr>
+<?php } ?>
+    <tr>
+        <td colspan="2" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><strong>TOTAL</strong></td>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><strong><?php echo $total_m;?></strong></td>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><strong><?php echo $total_f;?></strong></td>
+    </tr>
+</table>
+<p align="center" style="font-family: Arial; font-size: 12px;">PERSONAS ATENDIDAS: <strong><?php echo $total_m + $total_f + $sin_clasificar;?></strong>
+<?php if ($sin_clasificar > 0) { ?><br>(<?php echo $sin_clasificar;?> sin edad o g&eacute;nero v&aacute;lido, no figuran en los grupos)<?php } ?></p>
 
 <script>
     // Evitamos que el usuario baje por la página mientras carga
