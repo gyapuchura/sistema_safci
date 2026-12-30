@@ -99,7 +99,7 @@ foreach ($patologias as $p) {
         credits: { enabled: false },
         series: [{
             name: 'DIAGNÓSTICOS',
-            color: '#FF0000',
+            color: '#E57373',
             data: <?php echo json_encode($totales, JSON_UNESCAPED_UNICODE);?>
         }]
     });
@@ -163,6 +163,8 @@ foreach ($patologias as $p) {
 </h4>
 <h4 align="center" style="font-family: Arial;"> DEL <?php echo $f_inicio;?> AL <?php echo $f_finalizacion;?></h4>
 
+<form action="reporte_morbilidad_cie.php" method="post">
+
 <table width="1000" border="1" align="center" bordercolor="#009999">
     <tr>
         <td width="50" bgcolor="#FFFFFF" style="font-family: Arial;"><span class="Estilo8" style="font-size: 12px"> N° </span></td>
@@ -174,6 +176,7 @@ foreach ($patologias as $p) {
             </td>
             <?php } ?>
             <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;">TOTAL DEPTO.</td>
+            <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;">ELEGIR</td>
     </tr>
     <?php $numero = 1;
     foreach ($patologias as $idpatologia => $p) { ?>
@@ -187,9 +190,16 @@ foreach ($patologias as $p) {
             <td align="center"><?php echo isset($p['deptos'][$iddepartamento]) ? $p['deptos'][$iddepartamento] : 0;?></td>
             <?php } ?>
             <td bgcolor="#FFFFFF" align="center"><?php echo $p['total'];?></td>
+            <td bgcolor="#FFFFFF" align="center"><input type="checkbox" name="idpatologia[]" value="<?php echo $idpatologia;?>"></td>
         </tr> 
         <?php $numero++; } ?>
 </table>
+
+<input type="hidden" name="inicio" value="<?php echo $inicio;?>">
+<input type="hidden" name="finalizacion" value="<?php echo $finalizacion;?>">
+
+<div align="center"><p><button type="submit">REPORTE POR PATOLOGIAS ESPECÍFICAS</button></p></div>
+</form>
 
 <script>
     // Evitamos que el usuario baje por la página mientras carga

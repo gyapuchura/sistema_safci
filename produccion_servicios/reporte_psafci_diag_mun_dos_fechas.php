@@ -2,28 +2,63 @@
 <?php include("../inc.config.php");?>
 <?php
 date_default_timezone_set('America/La_Paz');
-$fecha_ram	    = date("Ymd");
-$fecha 		    = date("Y-m-d");
-$gestion        = date("Y");
 
-$fecha_r = explode('-',$fecha);
-$f_emision = $fecha_r[2].'/'.$fecha_r[1].'/'.$fecha_r[0];
+/* Solo se aceptan fechas AAAA-MM-DD e idmunicipio entero (evita inyección SQL) */
+$inicio       = isset($_GET['inicio']) && is_string($_GET['inicio']) ? $_GET['inicio'] : '';
+$finalizacion = isset($_GET['finalizacion']) && is_string($_GET['finalizacion']) ? $_GET['finalizacion'] : '';
+if (!preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $inicio) || !preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $finalizacion)) {
+    exit('Rango de fechas no v&aacute;lido.');
+}
+$f_inicio       = implode('/', array_reverse(explode('-', $inicio)));
+$f_finalizacion = implode('/', array_reverse(explode('-', $finalizacion)));
 
-$inicio = $_GET['inicio'];
-$finalizacion = $_GET['finalizacion'];
+$idmunicipio = isset($_GET['idmunicipio']) && is_string($_GET['idmunicipio']) ? (int)$_GET['idmunicipio'] : 0;
+$result  = mysqli_query($link, " SELECT municipio FROM municipios WHERE idmunicipio = $idmunicipio ");
+$row_mun = mysqli_fetch_row($result);
+if (!$row_mun) { exit('Municipio no v&aacute;lido.'); }
+$municipio = mb_strtoupper($row_mun[0], 'UTF-8');
 
-$fecha_i = explode('-',$inicio);
-$f_inicio = $fecha_i[2].'/'.$fecha_i[1].'/'.$fecha_i[0];
+/* Diagnósticos preventivos (CIE Z) por patología y establecimiento, en UNA consulta para el gráfico, los totales y la tabla
+   (antes: una consulta por cada patología y establecimiento).
+   Vienen ordenados por establecimiento: ese es el orden de las columnas. */
+$sql = " SELECT t.idpatologia, p.patologia, p.cie, e.idestablecimiento_salud, e.establecimiento_salud, t.cantidad FROM (
+             SELECT d.idpatologia, a.idestablecimiento_salud, COUNT(*) AS cantidad
+             FROM diagnostico_psafci d
+             JOIN atencion_psafci a ON a.idatencion_psafci = d.idatencion_psafci
+             WHERE d.idpatologia IN ( SELECT idpatologia FROM patologia WHERE cie LIKE '%Z%' )
+               AND a.idmunicipio = $idmunicipio
+               AND d.fecha_registro BETWEEN '$inicio' AND '$finalizacion'
+             GROUP BY d.idpatologia, a.idestablecimiento_salud ) t
+         JOIN patologia p ON p.idpatologia = t.idpatologia
+         LEFT JOIN establecimiento_salud e ON e.idestablecimiento_salud = t.idestablecimiento_salud
+         ORDER BY e.establecimiento_salud, e.idestablecimiento_salud ";
+$result = mysqli_query($link, $sql);
+if (!$result) { exit('No se pudo calcular el reporte.'); }
 
-$fecha_f = explode('-',$finalizacion);
-$f_finalizacion = $fecha_f[2].'/'.$fecha_f[1].'/'.$fecha_f[0];
+$patologias = array(); $establecimientos = array(); $diagnostico_mun = 0;
+while ($row = mysqli_fetch_row($result)) {
+    $id = (int)$row[0];
+    if (!isset($patologias[$id])) {
+        $patologias[$id] = array('nombre' => $row[1], 'cie' => $row[2], 'total' => 0, 'est' => array());
+    }
+    $patologias[$id]['total'] += (int)$row[5];
+    $diagnostico_mun += (int)$row[5];
+    if ($row[3] !== null) {   // sin establecimiento válido: suma en el total, pero no tiene columna
+        $establecimientos[(int)$row[3]] = $row[4];
+        $patologias[$id]['est'][(int)$row[3]] = (int)$row[5];
+    }
+}
 
-$idmunicipio = $_GET['idmunicipio'];
+/* De mayor a menor cantidad; a igual cantidad, por idpatologia */
+uksort($patologias, function ($a, $b) use ($patologias) {
+    return $patologias[$b]['total'] - $patologias[$a]['total'] ?: $a - $b;
+});
 
-$sql_mun = " SELECT idmunicipio, municipio FROM municipios WHERE idmunicipio='$idmunicipio' ";
-$result_mun = mysqli_query($link,$sql_mun);
-$row_mun = mysqli_fetch_array($result_mun);
-
+$categorias = array(); $totales = array();
+foreach ($patologias as $p) {
+    $categorias[] = $p['nombre'].' - '.$p['cie'];
+    $totales[]    = $p['total'];
+}
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -46,48 +81,13 @@ $row_mun = mysqli_fetch_array($result_mun);
             type: 'bar'
         },
         title: {
-            text: 'DIAGNÓSTICOS PREVENTIVOS PSAFCI - MUNICIPIO : <?php echo mb_strtoupper($row_mun[1]);?>'
+            text: 'DIAGNÓSTICOS PREVENTIVOS PSAFCI - MUNICIPIO : <?php echo $municipio;?>'
         },
         subtitle: {
             text: 'Fuente: Sistema Integrado MEDI-SAFCI del <?php echo $f_inicio;?> al <?php echo $f_finalizacion;?>'
         },
         xAxis: {
-            categories: [
-                <?php 
-$numero = 0;
-$sql = " SELECT diagnostico_psafci.idpatologia, patologia.patologia, patologia.cie, COUNT(diagnostico_psafci.iddiagnostico_psafci) AS total_diag ";
-$sql.= " FROM diagnostico_psafci, patologia, atencion_psafci ";
-$sql.= " WHERE diagnostico_psafci.idpatologia=patologia.idpatologia AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci   ";
-$sql.= " AND cie LIKE '%Z%' AND atencion_psafci.idmunicipio = '$idmunicipio' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-$sql.= " GROUP BY diagnostico_psafci.idpatologia ";
-// UNIFICADO A DESC: Envía el mayor al índice 0 para que Highcharts lo dibuje Arriba
-$sql.= " ORDER BY total_diag DESC, diagnostico_psafci.idpatologia ASC ";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
- '<?php  echo $row[1];?> - <?php  echo $row[2];?>'
-
-<?php 
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row = mysqli_fetch_array($result));
-} else {
-echo "";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-            ],
+            categories: <?php echo json_encode($categorias, JSON_UNESCAPED_UNICODE);?>,
             title: {
                 text: null
             }
@@ -127,46 +127,10 @@ Si no se encontraron resultados
             enabled: false
         },
       
-        series: [
-{
-name: 'DIAGNÓSTICOS PREVENTIVOS',
-data: [
-    
-    <?php 
-$numero3 = 0;
-$sql3 = " SELECT diagnostico_psafci.idpatologia, patologia.patologia, patologia.cie, COUNT(diagnostico_psafci.iddiagnostico_psafci) AS total_diag ";
-$sql3.= " FROM diagnostico_psafci, patologia, atencion_psafci ";
-$sql3.= " WHERE diagnostico_psafci.idpatologia=patologia.idpatologia AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci   ";
-$sql3.= " AND cie LIKE '%Z%' AND atencion_psafci.idmunicipio = '$idmunicipio' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-$sql3.= " GROUP BY diagnostico_psafci.idpatologia ";
-$sql3.= " ORDER BY total_diag DESC, diagnostico_psafci.idpatologia ASC ";
-$result3 = mysqli_query($link,$sql3);
-$total3 = mysqli_num_rows($result3);
-if ($row3 = mysqli_fetch_array($result3)){
-mysqli_field_seek($result3,0);
-while ($field3 = mysqli_fetch_field($result3)){
-} do {
-
-?>
-
-<?php  echo $row3[3]; ?>
-
-<?php 
-$numero3++;
-if ($numero3 == $total3) {
-echo "";
-}
-else {
-echo ",";
-}
-} while ($row3 = mysqli_fetch_array($result3));
-} else {
-echo "";
-
-}
-?> 
-
-] } ]
+        series: [{
+            name: 'DIAGNÓSTICOS PREVENTIVOS',
+            data: <?php echo json_encode($totales, JSON_UNESCAPED_UNICODE);?>
+        }]
 
     });
 });
@@ -225,20 +189,9 @@ echo "";
     flush();
 ?>  
 
-<div id="container" style="min-width: 310px; max-width: 850px; height: <?php echo $numero3*60;?>px; margin: 0 auto"></div>
+<div id="container" style="min-width: 310px; max-width: 850px; height: <?php echo count($patologias)*60 + 150;?>px; margin: 0 auto"></div>
 
-<h4 align="center" style="font-family: Arial;">DIAGNÓSTICOS  MUNICIPIO : <?php echo mb_strtoupper($row_mun[1]);?> = 
-                <?php
-                $sql_dgto = " SELECT count(diagnostico_psafci.iddiagnostico_psafci) FROM diagnostico_psafci, patologia, atencion_psafci ";
-                $sql_dgto.= " WHERE diagnostico_psafci.idpatologia=patologia.idpatologia AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci ";
-                $sql_dgto.= " AND patologia.cie LIKE '%Z%' AND atencion_psafci.idmunicipio='$idmunicipio' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-                $result_dgto = mysqli_query($link,$sql_dgto);
-                $row_dgto = mysqli_fetch_array($result_dgto);
-                $diagnostico_nal = $row_dgto[0];
-                echo $diagnostico_nal;
-                ?>
-                
-</h4>
+<h4 align="center" style="font-family: Arial;">DIAGNÓSTICOS  MUNICIPIO : <?php echo $municipio;?> = <?php echo $diagnostico_mun;?></h4>
 
 <h4 align="center" style="font-family: Arial;">DEL <?php echo $f_inicio;?> AL <?php echo $f_finalizacion;?></h4>
 <h4 align="center" style="font-family: Arial;">ESTABLECIMIENTOS DE SALUD</h4>
@@ -247,89 +200,25 @@ echo "";
         <td width="50" bgcolor="#FFFFFF" style="font-family: Arial;"><span class="Estilo8 Estilo1 Estilo2" style="font-size: 12px"> N° </span></td>
         <td width="400" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo8 Estilo1 Estilo2">DIAGNÓSTICOS PSAFCI</span></td>
         <td width="50" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo8 Estilo1 Estilo2">CIE</span></td>
-            <?php
-            $sql_est = " SELECT atencion_psafci.idestablecimiento_salud, establecimiento_salud.establecimiento_salud FROM atencion_psafci, establecimiento_salud, diagnostico_psafci, patologia ";
-            $sql_est.= " WHERE atencion_psafci.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci ";
-            $sql_est.= " AND diagnostico_psafci.idpatologia=patologia.idpatologia AND patologia.cie LIKE '%Z%'  ";
-            $sql_est.= " AND atencion_psafci.idmunicipio='$idmunicipio' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' GROUP BY atencion_psafci.idestablecimiento_salud ORDER BY establecimiento_salud.establecimiento_salud ";
-            $result_est = mysqli_query($link,$sql_est);
-            if ($row_est = mysqli_fetch_array($result_est)){
-            mysqli_field_seek($result_est,0);
-            while ($field_est = mysqli_fetch_field($result_est)){
-            } do { ?>
-                <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">              
-                <?php echo $row_est[1];?>
-                </span></td>
-            <?php                  
-            } while ($row_est = mysqli_fetch_array($result_est));
-            } else {  }
-            ?>
-            <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">TOTAL</span></td>
-        </tr>
-            <?php
-            $numero = 1;
-            $sql = " SELECT diagnostico_psafci.idpatologia, patologia.patologia, patologia.cie FROM diagnostico_psafci, patologia, atencion_psafci ";
-            $sql.= " WHERE diagnostico_psafci.idpatologia=patologia.idpatologia AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci   ";
-            $sql.= " AND cie LIKE '%Z%' AND atencion_psafci.idmunicipio = '$idmunicipio' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' GROUP BY diagnostico_psafci.idpatologia  ";
-            $result = mysqli_query($link,$sql);
-            if ($row = mysqli_fetch_array($result)){
-            mysqli_field_seek($result,0);
-            while ($field = mysqli_fetch_field($result)){
-            } do {
-           ?>
-                <tr>
-                    <td width="21" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero;?></td>
-                    <td width="315" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $row[1];?></td>
-                    <td width="50" bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $row[2];?></td>
-            <?php
-            $sql_est = " SELECT atencion_psafci.idestablecimiento_salud, establecimiento_salud.establecimiento_salud FROM atencion_psafci, establecimiento_salud, diagnostico_psafci, patologia ";
-            $sql_est.= " WHERE atencion_psafci.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud AND diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci ";
-            $sql_est.= " AND diagnostico_psafci.idpatologia=patologia.idpatologia AND patologia.cie LIKE '%Z%'  ";
-            $sql_est.= " AND atencion_psafci.idmunicipio='$idmunicipio' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' GROUP BY atencion_psafci.idestablecimiento_salud ORDER BY establecimiento_salud.establecimiento_salud ";
-            $result_est = mysqli_query($link,$sql_est);
-            if ($row_est = mysqli_fetch_array($result_est)){
-            mysqli_field_seek($result_est,0);
-            while ($field_est = mysqli_fetch_field($result_est)){
-            } do {
-                
-                $sql_dg = " SELECT count(diagnostico_psafci.iddiagnostico_psafci) FROM diagnostico_psafci, atencion_psafci ";
-                $sql_dg.= " WHERE diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci AND atencion_psafci.idestablecimiento_salud='$row_est[0]' ";
-                $sql_dg.= " AND diagnostico_psafci.idpatologia = '$row[0]' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-                $result_dg = mysqli_query($link,$sql_dg);
-                $row_dg = mysqli_fetch_array($result_dg);
-                $diagnosticos = $row_dg[0];
-                
-                ?>
-                    <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $diagnosticos;?>
-                                
-                </td>
-            <?php                  
-            } while ($row_est = mysqli_fetch_array($result_est));
-            } else {  }
-            ?>
-            <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;">
-                <?php
-                $sql_dgt = " SELECT count(diagnostico_psafci.iddiagnostico_psafci) FROM diagnostico_psafci, atencion_psafci ";
-                $sql_dgt.= " WHERE diagnostico_psafci.idatencion_psafci=atencion_psafci.idatencion_psafci AND atencion_psafci.idmunicipio='$idmunicipio' ";
-                $sql_dgt.= " AND diagnostico_psafci.idpatologia = '$row[0]' AND diagnostico_psafci.fecha_registro BETWEEN '$inicio' AND '$finalizacion' ";
-                $result_dgt = mysqli_query($link,$sql_dgt);
-                $row_dgt = mysqli_fetch_array($result_dgt);
-                $diagnostico_pat = $row_dgt[0];
-                echo $diagnostico_pat;
-                ?>
-            </td>
-                    </tr> 
-                <?php
-                $numero++;                    
-            } while ($row = mysqli_fetch_array($result));
-            } else {
-            /*
-            Si no se encontraron resultados
-            */
-            }
-            ?>
-    </table>
-</br>
+        <?php foreach ($establecimientos as $establecimiento) { ?>
+        <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7"><?php echo $establecimiento;?></span></td>
+        <?php } ?>
+        <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">TOTAL</span></td>
+    </tr>
+    <?php $numero = 1;
+    foreach ($patologias as $p) { ?>
+    <tr>
+        <td width="21" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero++;?></td>
+        <td width="315" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $p['nombre'];?></td>
+        <td width="50" bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $p['cie'];?></td>
+        <?php foreach ($establecimientos as $idestablecimiento => $establecimiento) { ?>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo isset($p['est'][$idestablecimiento]) ? $p['est'][$idestablecimiento] : 0;?></td>
+        <?php } ?>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $p['total'];?></td>
+    </tr>
+    <?php } ?>
+</table>
+<br>
 
 <script>
     // Evitamos que el usuario baje por la página mientras carga

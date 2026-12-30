@@ -1,0 +1,242 @@
+<?php include("../cabf.php");?>
+<?php include("../inc.config.php");?>
+<?php
+date_default_timezone_set('America/La_Paz');
+
+/* Solo se aceptan fechas AAAA-MM-DD e idmunicipio entero (evita inyección SQL) */
+$inicio       = isset($_GET['inicio']) && is_string($_GET['inicio']) ? $_GET['inicio'] : '';
+$finalizacion = isset($_GET['finalizacion']) && is_string($_GET['finalizacion']) ? $_GET['finalizacion'] : '';
+if (!preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $inicio) || !preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $finalizacion)) {
+    exit('Rango de fechas no v&aacute;lido.');
+}
+$f_inicio       = implode('/', array_reverse(explode('-', $inicio)));
+$f_finalizacion = implode('/', array_reverse(explode('-', $finalizacion)));
+
+$idmunicipio = isset($_GET['idmunicipio']) && is_string($_GET['idmunicipio']) ? (int)$_GET['idmunicipio'] : 0;
+$result  = mysqli_query($link, " SELECT municipio FROM municipios WHERE idmunicipio = $idmunicipio ");
+$row_mun = mysqli_fetch_row($result);
+if (!$row_mun) { exit('Municipio no v&aacute;lido.'); }
+$municipio = mb_strtoupper($row_mun[0], 'UTF-8');
+
+/* Diagnósticos por morbilidad (todos menos los CIE Z) por patología y establecimiento, en UNA consulta para el gráfico, los totales y la tabla
+   (antes: una consulta por cada patología y establecimiento).
+   Vienen ordenados por establecimiento: ese es el orden de las columnas. */
+$sql = " SELECT t.idpatologia, p.patologia, p.cie, e.idestablecimiento_salud, e.establecimiento_salud, t.cantidad FROM (
+             SELECT d.idpatologia, a.idestablecimiento_salud, COUNT(*) AS cantidad
+             FROM diagnostico_psafci d
+             JOIN atencion_psafci a ON a.idatencion_psafci = d.idatencion_psafci
+             WHERE d.idpatologia IN ( SELECT idpatologia FROM patologia WHERE cie NOT LIKE '%Z%' )
+               AND a.idmunicipio = $idmunicipio
+               AND d.fecha_registro BETWEEN '$inicio' AND '$finalizacion'
+             GROUP BY d.idpatologia, a.idestablecimiento_salud ) t
+         JOIN patologia p ON p.idpatologia = t.idpatologia
+         LEFT JOIN establecimiento_salud e ON e.idestablecimiento_salud = t.idestablecimiento_salud
+         ORDER BY e.establecimiento_salud, e.idestablecimiento_salud ";
+$result = mysqli_query($link, $sql);
+if (!$result) { exit('No se pudo calcular el reporte.'); }
+
+$patologias = array(); $establecimientos = array(); $diagnostico_mun = 0;
+while ($row = mysqli_fetch_row($result)) {
+    $id = (int)$row[0];
+    if (!isset($patologias[$id])) {
+        $patologias[$id] = array('nombre' => $row[1], 'cie' => $row[2], 'total' => 0, 'est' => array());
+    }
+    $patologias[$id]['total'] += (int)$row[5];
+    $diagnostico_mun += (int)$row[5];
+    if ($row[3] !== null) {   // sin establecimiento válido: suma en el total, pero no tiene columna
+        $establecimientos[(int)$row[3]] = $row[4];
+        $patologias[$id]['est'][(int)$row[3]] = (int)$row[5];
+    }
+}
+
+/* De mayor a menor cantidad; a igual cantidad, por idpatologia */
+uksort($patologias, function ($a, $b) use ($patologias) {
+    return $patologias[$b]['total'] - $patologias[$a]['total'] ?: $a - $b;
+});
+
+$categorias = array(); $totales = array();
+foreach ($patologias as $p) {
+    $categorias[] = $p['nombre'].' - '.$p['cie'];
+    $totales[]    = $p['total'];
+}
+?>
+<!DOCTYPE HTML>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>REPORTE DIAGNOSTICOS POR MORBILIDAD</title>
+
+		<script type="text/javascript" src="../sala_situacional/jquery.min.js"></script>
+        <script src="../js/highcharts.js"></script>
+        <script src="../js/highcharts-3d.js"></script>
+        <script src="../js/modules/exporting.js"></script>
+
+    <style type="text/css">
+    ${demo.css}
+            </style>
+            <script type="text/javascript">
+    $(function () {
+    $('#container').highcharts({
+        chart: {
+            type: 'bar'
+        },
+        title: {
+            text: 'DIAGNÓSTICOS POR MORBILIDAD PSAFCI - MUNICIPIO : <?php echo $municipio;?>'
+        },
+        subtitle: {
+            text: 'Fuente: Sistema Integrado MEDI-SAFCI del <?php echo $f_inicio;?> al <?php echo $f_finalizacion;?>'
+        },
+        xAxis: {
+            categories: <?php echo json_encode($categorias, JSON_UNESCAPED_UNICODE);?>,
+            title: {
+                text: null
+            }
+        },
+        yAxis: {
+            min: 0,
+            title: {
+                text: ' Atenciones por Morbilidad PSAFCI ',
+                align: 'high'
+            },
+            labels: {
+                overflow: 'justify'
+            }
+        },
+        tooltip: {
+            valueSuffix: ' Diagnósticos'
+        },
+        plotOptions: {
+            bar: {
+                dataLabels: {
+                    enabled: true
+                }
+            }
+        },
+        legend: {
+            layout: 'vertical',
+            align: 'right',
+            verticalAlign: 'top',
+            x: -40,
+            y: 100,
+            floating: true,
+            borderWidth: 1,
+            backgroundColor: ((Highcharts.theme && Highcharts.theme.legendBackgroundColor) || '#FFFFFF'),
+            shadow: true
+        },
+        credits: {
+            enabled: false
+        },
+      
+        series: [{
+            name: 'DIAGNÓSTICOS POR MORBILIDAD',
+            color: '#E57373',
+            data: <?php echo json_encode($totales, JSON_UNESCAPED_UNICODE);?>
+        }]
+
+    });
+});
+		</script>
+
+</head>
+	<body>
+
+<style>
+    #pantalla-carga {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background-color: rgba(255, 255, 255, 0.95);
+        z-index: 9999999;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        transition: opacity 0.5s ease;
+        font-family: Arial, sans-serif;
+    }
+    .spinner-loader {
+        width: 60px;
+        height: 60px;
+        border: 6px solid #f3f3f3;
+        border-top: 6px solid #E57373;
+        border-radius: 50%;
+        animation: girar 1s linear infinite;
+        margin-bottom: 20px;
+    }
+    .texto-loader {
+        color: #E57373;
+        font-size: 18px;
+        font-weight: bold;
+        letter-spacing: 1px;
+    }
+    @keyframes girar {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+    body.bloqueado { overflow: hidden; }
+</style>
+<div id="pantalla-carga">
+    <div class="spinner-loader"></div>
+    <div class="texto-loader">Procesando ATENCIONES POR MORBILIDAD, por favor espere...</div>
+</div>
+
+<?php
+    // MAGIA BACKEND: Obligamos a Apache/PHP a pintar esto en la pantalla del usuario YA
+    if (ob_get_level() == 0) ob_start();
+    echo str_pad('', 4096); // Hack de 4KB para forzar el vaciado en servidores con GZIP
+    ob_flush();
+    flush();
+?>  
+
+<div id="container" style="min-width: 310px; max-width: 850px; height: <?php echo count($patologias)*60 + 150;?>px; margin: 0 auto"></div>
+
+<h4 align="center" style="font-family: Arial;">DIAGNÓSTICOS POR MORBILIDAD MUNICIPIO : <?php echo $municipio;?> = <?php echo $diagnostico_mun;?></h4>
+
+<h4 align="center" style="font-family: Arial;">DEL <?php echo $f_inicio;?> AL <?php echo $f_finalizacion;?></h4>
+<h4 align="center" style="font-family: Arial;">ESTABLECIMIENTOS DE SALUD</h4>
+<table width="1400" border="1" align="center" bordercolor="#009999">
+    <tr>
+        <td width="50" bgcolor="#FFFFFF" style="font-family: Arial;"><span class="Estilo8 Estilo1 Estilo2" style="font-size: 12px"> N° </span></td>
+        <td width="400" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo8 Estilo1 Estilo2">DIAGNÓSTICOS PSAFCI</span></td>
+        <td width="50" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo8 Estilo1 Estilo2">CIE</span></td>
+        <?php foreach ($establecimientos as $establecimiento) { ?>
+        <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7"><?php echo $establecimiento;?></span></td>
+        <?php } ?>
+        <td width="200" align="center" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><span class="Estilo7">TOTAL</span></td>
+    </tr>
+    <?php $numero = 1;
+    foreach ($patologias as $p) { ?>
+    <tr>
+        <td width="21" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $numero++;?></td>
+        <td width="315" bgcolor="#FFFFFF" style="font-family: Arial; font-size: 12px;"><?php echo $p['nombre'];?></td>
+        <td width="50" bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $p['cie'];?></td>
+        <?php foreach ($establecimientos as $idestablecimiento => $establecimiento) { ?>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo isset($p['est'][$idestablecimiento]) ? $p['est'][$idestablecimiento] : 0;?></td>
+        <?php } ?>
+        <td bgcolor="#FFFFFF" align="center" style="font-family: Arial; font-size: 12px;"><?php echo $p['total'];?></td>
+    </tr>
+    <?php } ?>
+</table>
+<br>
+
+<script>
+    // Evitamos que el usuario baje por la página mientras carga
+    document.body.classList.add('bloqueado');
+
+    // Escuchamos el evento 'load', que se dispara solo cuando TODO ha cargado
+    window.addEventListener('load', function() {
+        const loader = document.getElementById('pantalla-carga');
+        if(loader) {
+            // Animación de desvanecimiento
+            loader.style.opacity = '0';
+            setTimeout(function() {
+                loader.style.display = 'none';
+                document.body.classList.remove('bloqueado');
+            }, 500); // Se remueve del DOM tras medio segundo
+        }
+    });
+</script>
+	</body>
+</html>
