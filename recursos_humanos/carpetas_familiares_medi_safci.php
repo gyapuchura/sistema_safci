@@ -6,6 +6,16 @@ $fecha_ram	= date("Ymd");
 $fecha 		= date("Y-m-d");
 $gestion    = date("Y");
 
+// Carpetas consolidadas por día: una sola consulta para las fechas y las cifras del gráfico (antes, una por cada día)
+$fechas = array();
+$cifras = array();
+$sql = " SELECT fecha_registro, COUNT(*) FROM carpeta_familiar WHERE estado='CONSOLIDADO' ";
+$sql.= " AND fecha_registro IS NOT NULL GROUP BY fecha_registro ORDER BY fecha_registro ";
+$result = mysqli_query($link,$sql);
+while ($row = mysqli_fetch_row($result)) {
+    $fechas[] = implode('/', array_reverse(explode('-', $row[0])));
+    $cifras[] = (int)$row[1];
+}
 ?>
 <!DOCTYPE HTML>
 <html>
@@ -37,53 +47,7 @@ $(function () {
             backgroundColor: (Highcharts.theme && Highcharts.theme.legendBackgroundColor) || '#FFFFFF'
         },
         xAxis: {
-            categories: [
- <?php
-$numero = 0;
-$sql = " SELECT fecha_registro FROM carpeta_familiar WHERE estado='CONSOLIDADO' GROUP BY fecha_registro ORDER BY fecha_registro";
-$result = mysqli_query($link,$sql);
-$total = mysqli_num_rows($result);
- if ($row = mysqli_fetch_array($result)){
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-
-    $fecha_s = explode('-',$row[0]);
-    $fecha_log = $fecha_s[2].'/'.$fecha_s[1].'/'.$fecha_s[0];
-    ?>
-
-             '<?php echo $fecha_log;?>'
-
-                           <?php
-
-$numero++;
-
-if ($numero == $total) {
-
-echo "";
-
-
-}
-else {
-
-
-
-echo ",";
-
-}
-
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-
-}
-?>
-            ],
+            categories: <?php echo json_encode($fechas, JSON_UNESCAPED_SLASHES);?>,
             plotBands: [{ // visualize the weekend
                 from: 4.5,
                 to: 6.5,
@@ -109,54 +73,7 @@ echo ",";
         },
         series: [{
             name: 'Carpetas Familiares',
-            data: [
-
-             <?php
-
-$numero = 0;
-$sql = " SELECT fecha_registro FROM carpeta_familiar WHERE estado='CONSOLIDADO' GROUP BY fecha_registro ORDER BY fecha_registro ";
-$result = mysqli_query($link,$sql);
-
-$total = mysqli_num_rows($result);
-
- if ($row = mysqli_fetch_array($result)){
-
-mysqli_field_seek($result,0);
-while ($field = mysqli_fetch_field($result)){
-} do {
-	?>
-
-<?php
-$sql7 = " SELECT idcarpeta_familiar, fecha_registro FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND fecha_registro='$row[0]'";
-$result7 = mysqli_query($link,$sql7);
-$row7 = mysqli_num_rows($result7);
-
-$cifra_diaria = $row7;
-?>
-             <?php echo $cifra_diaria; ?>
-
-<?php
-$numero++;
-if ($numero == $total) {
-echo "";
-}
-else {
-echo ",";
-}
-
-} while ($row = mysqli_fetch_array($result));
-
-
-} else {
-
-
-echo ",";
-/*
-Si no se encontraron resultados
-*/
-}
-?>
-            ]
+            data: <?php echo json_encode($cifras);?>
         }]
     });
 });
@@ -186,16 +103,23 @@ Si no se encontraron resultados
 	        </tr>
             <?php
     $numero=1; 
+    // Primero elige las últimas 100 carpetas y después une el resto (si no, une y ordena las 300 mil);
+    // el nombre de quien registró viene en la misma consulta
     $sql =" SELECT carpeta_familiar.idcarpeta_familiar, carpeta_familiar.codigo, carpeta_familiar.familia, departamento.departamento, municipios.municipio, establecimiento_salud.establecimiento_salud,";
-    $sql.=" tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia, carpeta_familiar.fecha_registro, carpeta_familiar.hora_registro, carpeta_familiar.estado, carpeta_familiar.idusuario  ";
-    $sql.=" FROM carpeta_familiar, departamento, municipios, establecimiento_salud, area_influencia, tipo_area_influencia WHERE carpeta_familiar.iddepartamento=departamento.iddepartamento ";
-    $sql.=" AND carpeta_familiar.idmunicipio=municipios.idmunicipio AND carpeta_familiar.estado='CONSOLIDADO' AND carpeta_familiar.idestablecimiento_salud=establecimiento_salud.idestablecimiento_salud ";
-    $sql.=" AND area_influencia.idtipo_area_influencia=tipo_area_influencia.idtipo_area_influencia AND carpeta_familiar.idarea_influencia=area_influencia.idarea_influencia ORDER BY carpeta_familiar.idcarpeta_familiar DESC LIMIT 100 ";
+    $sql.=" tipo_area_influencia.tipo_area_influencia, area_influencia.area_influencia, carpeta_familiar.fecha_registro, carpeta_familiar.hora_registro, ";
+    $sql.=" nombre.nombre, nombre.paterno, nombre.materno ";
+    $sql.=" FROM (SELECT * FROM carpeta_familiar WHERE estado='CONSOLIDADO' AND iddepartamento IS NOT NULL AND idmunicipio IS NOT NULL ";
+    $sql.=" AND idestablecimiento_salud IS NOT NULL AND idarea_influencia IS NOT NULL ORDER BY idcarpeta_familiar DESC LIMIT 100) carpeta_familiar ";
+    $sql.=" JOIN departamento ON departamento.iddepartamento=carpeta_familiar.iddepartamento ";
+    $sql.=" JOIN municipios ON municipios.idmunicipio=carpeta_familiar.idmunicipio ";
+    $sql.=" JOIN establecimiento_salud ON establecimiento_salud.idestablecimiento_salud=carpeta_familiar.idestablecimiento_salud ";
+    $sql.=" JOIN area_influencia ON area_influencia.idarea_influencia=carpeta_familiar.idarea_influencia ";
+    $sql.=" JOIN tipo_area_influencia ON tipo_area_influencia.idtipo_area_influencia=area_influencia.idtipo_area_influencia ";
+    $sql.=" LEFT JOIN usuarios ON usuarios.idusuario=carpeta_familiar.idusuario ";
+    $sql.=" LEFT JOIN nombre ON nombre.idnombre=usuarios.idnombre ";
+    $sql.=" ORDER BY carpeta_familiar.idcarpeta_familiar DESC ";
     $result = mysqli_query($link,$sql);
-    if ($row = mysqli_fetch_array($result)){
-    mysqli_field_seek($result,0);           
-    while ($field = mysqli_fetch_field($result)){
-    } do {
+    while ($row = mysqli_fetch_row($result)) {
     ?>
 		    <tr>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $numero;?></td>
@@ -209,12 +133,7 @@ Si no se encontraron resultados
               <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo mb_strtoupper($row[5]);?></td>
               <td style="font-size: 12px; font-family: Arial; text-align: center;"><?php echo $row[6];?> - <?php echo $row[7];?></td>
               <td style="font-size: 12px; font-family: Arial;">
-              <?php 
-                $sql_r =" SELECT nombre.nombre, nombre.paterno, nombre.materno FROM usuarios, nombre WHERE  ";
-                $sql_r.=" usuarios.idnombre=nombre.idnombre AND usuarios.idusuario='$row[11]' ";
-                $result_r = mysqli_query($link,$sql_r);
-                $row_r = mysqli_fetch_array($result_r);                    
-                echo mb_strtoupper($row_r[0]." ".$row_r[1]." ".$row_r[2]);?>
+              <?php echo mb_strtoupper($row[10]." ".$row[11]." ".$row[12]);?>
               </td>
 		      <td style="font-size: 12px; font-family: Arial; text-align: center;">
               <?php 
@@ -225,10 +144,7 @@ Si no se encontraron resultados
 	        </tr>
             <?php
         $numero=$numero+1;
-        }
-        while ($row = mysqli_fetch_array($result));
-        } else {
-        }
+    }
         ?>
 	      </tbody>
     </table>
