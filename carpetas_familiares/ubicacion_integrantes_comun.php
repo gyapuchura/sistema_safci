@@ -230,7 +230,18 @@ var marcadores = casas.map(function (c) {
   });
 });
 
-var grupo = clusterRiesgo.conteo(<?php echo json_encode($cfg['color']);?>, '#fff', { maxClusterRadius: 60 });  // número = integrantes
+var grupo = clusterRiesgo.conteo(<?php echo json_encode($cfg['color']);?>, '#fff', {  // número = integrantes
+  maxClusterRadius: 60,
+  zoomToBoundsOnClick: false, spiderfyOnMaxZoom: false,   // el clic se maneja abajo
+  spiderfyDistanceMultiplier: 1.6                         // separa los íconos (35 px) al desplegarlos
+});
+// El zoom máximo depende de la imagen satelital del lugar, por eso no sirve el despliegue automático del plugin
+// (espera al nivel 21): si las casas están en el mismo punto, o ya no se puede acercar más, se despliegan
+grupo.on('clusterclick', function (e) {
+  var b = e.layer.getBounds();
+  if (b.getNorthEast().equals(b.getSouthWest()) || map.getZoom() >= map.getMaxZoom()) e.layer.spiderfy();
+  else e.layer.zoomToBounds({ padding: [20, 20] });
+});
 map.addLayer(grupo);            // con maxZoom 21: el cluster arma sus niveles hasta 21
 SatelitalSAFCI.activar(map, capas);   // SATÉLITE/MAPA + zoom máximo según imagen disponible
 grupo.addLayers(marcadores);

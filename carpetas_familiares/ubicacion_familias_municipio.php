@@ -159,14 +159,30 @@ var marcadores = familias.map(function (f, i) {
   return m;
 });
 
-var grupo = clusterRiesgo({ maxClusterRadius: 60 });   // js/cluster_riesgo.js: color = riesgo que predomina
+var grupo = clusterRiesgo({   // js/cluster_riesgo.js: color = riesgo que predomina
+  maxClusterRadius: 60,
+  zoomToBoundsOnClick: false, spiderfyOnMaxZoom: false,   // el clic se maneja abajo
+  spiderfyDistanceMultiplier: 1.6                         // separa los íconos al desplegarlos
+});
+// El zoom máximo depende de la imagen satelital del lugar, por eso no sirve el despliegue automático del plugin
+// (espera al nivel 21): si están en el mismo punto, o ya no se puede acercar más, se despliegan
+grupo.on('clusterclick', function (e) {
+  var b = e.layer.getBounds();
+  if (b.getNorthEast().equals(b.getSouthWest()) || map.getZoom() >= map.getMaxZoom()) e.layer.spiderfy();
+  else e.layer.zoomToBounds({ padding: [20, 20] });
+});
 map.addLayer(grupo);            // con maxZoom 21: el cluster arma sus niveles hasta 21
 SatelitalSAFCI.activar(map, capas);   // SATÉLITE/MAPA + zoom máximo según imagen disponible
 
 function aplicarFiltro() {
   var activos = {};
   document.querySelectorAll('.f_riesgo').forEach(function (c) { if (c.checked) activos[c.value] = true; });
+  // clearLayers rearma los grupos hasta el zoom máximo del momento (17-19): se fija en 21 mientras tanto;
+  // si no, al acercar más las casas del mismo punto quedarían apiladas sin agrupar
+  var zoomMax = map.options.maxZoom;
+  map.options.maxZoom = 21;
   grupo.clearLayers();
+  map.options.maxZoom = zoomMax;
   grupo.addLayers(marcadores.filter(function (m) { return activos[familias[m.idx][2]]; }));
 }
 document.querySelectorAll('.f_riesgo').forEach(function (c) { c.addEventListener('change', aplicarFiltro); });

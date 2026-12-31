@@ -213,7 +213,18 @@ if (limite.getLayers().length) {
 // Áreas de influencia (agrupadas)
 var ICONO_AREA = L.icon({ iconUrl: '../sala_situacional/marcadores/comunidad.png', iconSize: [35, 35], iconAnchor: [15, 40],
   shadowUrl: '../sala_situacional/marcadores/icono_sombra.png', shadowSize: [35, 50], shadowAnchor: [0, 55], popupAnchor: [0, -40] });
-var grupoAreas = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 50 });
+var grupoAreas = L.markerClusterGroup({
+  chunkedLoading: true, maxClusterRadius: 50,
+  zoomToBoundsOnClick: false, spiderfyOnMaxZoom: false,   // el clic se maneja abajo
+  spiderfyDistanceMultiplier: 1.6                         // separa los íconos al desplegarlos
+});
+// El zoom máximo depende de la imagen satelital del lugar, por eso no sirve el despliegue automático del plugin
+// (espera al nivel 21): si están en el mismo punto, o ya no se puede acercar más, se despliegan
+grupoAreas.on('clusterclick', function (e) {
+  var b = e.layer.getBounds();
+  if (b.getNorthEast().equals(b.getSouthWest()) || map.getZoom() >= map.getMaxZoom()) e.layer.spiderfy();
+  else e.layer.zoomToBounds({ padding: [20, 20] });
+});
 grupoAreas.addLayers(areas.map(function (a) {
   return L.marker([a.lat, a.lng], { icon: ICONO_AREA }).bindPopup(function () {
     return '<h3>' + esc(a.tipo) + ' : ' + esc(a.area) + '</h3>' +
